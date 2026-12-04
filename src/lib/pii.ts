@@ -41,11 +41,12 @@ export function maskPII(text: string): PIIMaskResult {
     return '[EMAIL_REDACTED]';
   });
 
-  // 3. Hinglish & English Name declaration patterns:
-  // "main Rajesh bol raha hoon" / "mera naam Rajesh hai" / "this is Rajesh calling" / "I am Rajesh" / "caller Rajesh"
+  // 3. Hinglish, Tanglish & English Name declaration patterns:
+  // "main Rajesh bol raha hoon" / "mera naam Rajesh hai" / "en peru Karthik" / "this is Rajesh calling"
   const namePatterns = [
     /(?:main|mai|mein)\s+([A-Z][a-z]+|[a-z]+)\s+(?:bol\s+raha\s+hoon|bol\s+rahi\s+hoon|speaking)/i,
     /(?:mera\s+naam|naam)\s+([A-Z][a-z]+|[a-z]+)\s+(?:hai|he)/i,
+    /(?:en\s+peru|enna\s+peru|peru)\s+([A-Z][a-z]+|[a-z]+)/i,
     /(?:this\s+is|i\s+am|caller\s+name\s+is|caller\s+is|my\s+name\s+is)\s+([A-Z][a-z]+|[a-z]+)/i,
     /(?:caller:?\s*)([A-Z][a-z]+)/i,
   ];

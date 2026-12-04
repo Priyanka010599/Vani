@@ -36,7 +36,7 @@ export interface Incident {
 export interface AuditLogEntry {
   id: string;
   timestamp: string;
-  category: 'AUDIT' | 'VOICE_INPUT' | 'PII_MASK' | 'TRIAGE_SUGGESTION' | 'HITL_APPROVAL' | 'TOOL_CALL' | 'DISPATCH' | 'SURGE_ALERT' | 'REROUTE';
+  category: 'AUDIT' | 'VOICE_INPUT' | 'BARGE_IN' | 'PII_MASK' | 'TRIAGE_SUGGESTION' | 'HITL_APPROVAL' | 'TOOL_CALL' | 'DISPATCH' | 'SURGE_ALERT' | 'REROUTE';
   message: string;
   details?: Record<string, unknown>;
 }

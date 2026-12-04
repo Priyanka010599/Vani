@@ -18,6 +18,9 @@ export interface OrchestrationResult {
     input: unknown;
     output: unknown;
   }>;
+  latencyMs: number;
+  modelMode: 'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK';
+  voiceReply: string;
 }
 
 // Tool 1: suggest_triage (LLM reasoning)
@@ -89,7 +92,22 @@ const dispatchAmbulanceDeclaration: FunctionDeclaration = {
 // Fallback heuristic for when API key is not supplied or network fails
 export function fallbackTriage(maskedTranscript: string): TriageResult {
   const text = maskedTranscript.toLowerCase();
-  if (text.includes('chest pain') || text.includes('heavy bleeding') || text.includes('accident') || text.includes('unconscious') || text.includes('blood')) {
+  if (
+    text.includes('unconscious') ||
+    text.includes('cardiac arrest') ||
+    text.includes('collapse') ||
+    text.includes('breathing problem') ||
+    text.includes('icu')
+  ) {
+    return {
+      severity: 'CRITICAL',
+      suspected_condition: 'Acute Cardiopulmonary Collapse / Suspected Cardiac Arrest',
+      required_facility: 'ICU',
+      confidence_note:
+        'Urgent vernacular cues ("collapse", "breathing", "unconscious", "ICU") detected. Immediate ALS + Cardiac ICU bay mandatory.',
+    };
+  }
+  if (text.includes('chest pain') || text.includes('heavy bleeding') || text.includes('accident') || text.includes('blood')) {
     return {
       severity: 'CRITICAL',
       suspected_condition: 'Acute Poly-Trauma with Severe Hemorrhage & Potential Cardiac Distress',
@@ -112,18 +130,24 @@ export function fallbackTriage(maskedTranscript: string): TriageResult {
   };
 }
 
-export async function runOrchestrator(maskedTranscript: string): Promise<OrchestrationResult> {
+export async function runOrchestrator(
+  maskedTranscript: string,
+  options?: { isBargeIn?: boolean; language?: string }
+): Promise<OrchestrationResult> {
+  const startedAt = Date.now();
   const toolCallLogs: OrchestrationResult['toolCallLogs'] = [];
   const apiKey = process.env.GEMINI_API_KEY;
 
   let triage: TriageResult = fallbackTriage(maskedTranscript);
+  let modelMode: 'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK' = 'DETERMINISTIC_FALLBACK';
 
   if (apiKey && apiKey.trim() !== '' && apiKey !== 'your_gemini_api_key_here') {
     try {
       const ai = new GoogleGenAI({ apiKey });
       
-      const systemInstruction = `You are Vani, an expert emergency dispatch orchestrator.
-You receive a caller's MASKED emergency transcript in Hindi, English, or Hinglish.
+      const systemInstruction = `You are Vani, an expert real-time Indian vernacular emergency dispatch orchestrator.
+You receive a caller's MASKED emergency transcript in Hindi, English, Hinglish, or Tanglish (Tamil+English).
+${options?.isBargeIn ? 'IMPORTANT: The caller just interrupted Vani mid-sentence (barge-in) with urgent new clinical details. Re-evaluate severity and facility immediately.' : ''}
 Your job is to:
 1. Reason about the medical urgency and call "suggest_triage" with severity (CRITICAL, HIGH, MODERATE), suspected_condition, required_facility (TRAUMA, ICU, GENERAL), and confidence_note.
 2. Call "check_hospital_capacity" to query live hospital bed availability for that facility.
@@ -157,6 +181,7 @@ Respond by calling the appropriate tools.`;
       // Check if function calls were returned
       const functionCalls = response.functionCalls;
       if (functionCalls && functionCalls.length > 0) {
+        modelMode = 'GEMINI_LIVE';
         for (const fc of functionCalls) {
           if (fc.name === 'suggest_triage') {
             const args = fc.args as unknown as TriageResult;
@@ -206,17 +231,25 @@ Respond by calling the appropriate tools.`;
     mockState.ambulances.find((a) => a.status === 'AVAILABLE' && a.type === 'ALS') ||
     mockState.ambulances[0];
 
-  toolCallLogs.push({
-    tool: 'suggest_triage',
-    input: { transcript: maskedTranscript },
-    output: triage,
-  });
+  if (!toolCallLogs.some((t) => t.tool === 'suggest_triage')) {
+    toolCallLogs.push({
+      tool: 'suggest_triage',
+      input: { transcript: maskedTranscript },
+      output: triage,
+    });
+  }
+
+  const latencyMs = Math.max(45, Date.now() - startedAt);
 
   addAuditLog(
     'TRIAGE_SUGGESTION',
-    `AI TRIAGE SUGGESTED: Severity: ${triage.severity} | Condition: ${triage.suspected_condition} | Facility: ${triage.required_facility}`,
-    { triage }
+    `AI TRIAGE (${latencyMs}ms): Severity: ${triage.severity} | Condition: ${triage.suspected_condition} | Facility: ${triage.required_facility}`,
+    { triage, latencyMs, modelMode }
   );
+
+  const voiceReply = options?.isBargeIn
+    ? `Interruption acknowledged. Re-triaged to ${triage.severity} ${triage.required_facility}. ${selectedAmbulance.callSign} ready for ${recommendedHospital.name}. Please confirm dispatch.`
+    : `Vani received ${triage.severity} ${triage.required_facility} alert. ${recommendedHospital.name} has ${recommendedHospital.targetBeds} beds ready. Awaiting dispatcher approval to lock ${selectedAmbulance.callSign}.`;
 
   return {
     triage,
@@ -224,6 +257,9 @@ Respond by calling the appropriate tools.`;
     recommendedHospital,
     selectedAmbulance,
     toolCallLogs,
+    latencyMs,
+    modelMode,
+    voiceReply,
   };
 }
 

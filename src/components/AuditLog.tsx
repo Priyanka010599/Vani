@@ -27,6 +27,8 @@ export default function AuditLog({ logs }: AuditLogProps) {
         return 'bg-emerald-950/90 text-emerald-300 border-emerald-600/70';
       case 'VOICE_INPUT':
         return 'bg-blue-950/90 text-blue-300 border-blue-600/70';
+      case 'BARGE_IN':
+        return 'bg-amber-950/90 text-amber-300 border-amber-500/90 font-extrabold';
       case 'TRIAGE_SUGGESTION':
         return 'bg-purple-950/90 text-purple-300 border-purple-600/70';
       case 'HITL_APPROVAL':
