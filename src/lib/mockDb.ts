@@ -106,7 +106,7 @@ const INITIAL_AMBULANCES: Ambulance[] = [
     id: 'amb-als-01',
     callSign: 'Vani ALS-01',
     type: 'ALS',
-    location: [12.9820, 77.6180],
+    location: [12.9735, 77.6205],
     status: 'AVAILABLE',
     etaMinutes: 4,
     assignedHospitalId: null,

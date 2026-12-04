@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Hospital, Ambulance, Incident } from '@/lib/mockDb';
 
 interface MapComponentProps {
@@ -11,6 +11,28 @@ interface MapComponentProps {
   activeAmbulanceId: string | null;
   isDispatched: boolean;
   reroutePulse: boolean;
+}
+
+// Fetch real driving road geometry from free OSRM public API (zero API key)
+async function fetchRoadRoute(waypoints: [number, number][]): Promise<[number, number][]> {
+  try {
+    const coordsStr = waypoints.map(([lat, lng]) => `${lng},${lat}`).join(';');
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) return waypoints;
+    const data = await res.json();
+    const geoCoords: [number, number][] | undefined = data?.routes?.[0]?.geometry?.coordinates;
+    if (geoCoords && geoCoords.length > 1) {
+      // GeoJSON is [lng, lat] -> convert to Leaflet [lat, lng]
+      return geoCoords.map(([lng, lat]) => [lat, lng]);
+    }
+  } catch {
+    // Graceful fallback if offline
+  }
+  return waypoints;
 }
 
 export default function MapComponent({
@@ -27,6 +49,7 @@ export default function MapComponent({
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
   const polylineRef = useRef<L.Polyline | null>(null);
   const currentAmbPosRef = useRef<[number, number] | null>(null);
+  const [roadCoords, setRoadCoords] = useState<[number, number][]>([]);
 
   useEffect(() => {
     let isMounted = true;
@@ -37,7 +60,6 @@ export default function MapComponent({
 
       const L = (await import('leaflet')).default;
 
-      // Initialize map centered at Bengaluru Central with clean spread
       const map = L.map(mapContainerRef.current, {
         center: [12.9685, 77.6035],
         zoom: 13,
@@ -55,7 +77,7 @@ export default function MapComponent({
       mapInstanceRef.current = map;
 
       if (!isMounted) return;
-      updateMapLayers(L, map);
+      updateMapLayers(L, map, roadCoords);
     }
 
     initMap();
@@ -69,66 +91,86 @@ export default function MapComponent({
     };
   }, []);
 
-  // Update markers and polyline when data changes
+  // Fetch real driving road coordinates whenever route target changes
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadRoadPath() {
+      if (!activeRouteHospitalId) {
+        setRoadCoords([]);
+        currentAmbPosRef.current = null;
+        return;
+      }
+
+      const targetHospital = hospitals.find((h) => h.id === activeRouteHospitalId);
+      const assignedAmb = ambulances.find((a) => a.id === activeAmbulanceId) || ambulances[0];
+      if (!targetHospital || !assignedAmb) return;
+
+      const startPos = currentAmbPosRef.current || assignedAmb.location;
+      const waypoints: [number, number][] = currentAmbPosRef.current
+        ? [startPos, targetHospital.location]
+        : [startPos, incident.location, targetHospital.location];
+
+      const snapped = await fetchRoadRoute(waypoints);
+      if (!cancelled) {
+        setRoadCoords(snapped);
+      }
+    }
+
+    loadRoadPath();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRouteHospitalId, activeAmbulanceId, isDispatched]);
+
+  // Update markers and road-snapped polyline
   useEffect(() => {
     if (!mapInstanceRef.current) return;
     import('leaflet').then((LModule) => {
       const L = LModule.default;
-      updateMapLayers(L, mapInstanceRef.current!);
+      updateMapLayers(L, mapInstanceRef.current!, roadCoords);
     });
-  }, [incident, hospitals, ambulances, activeRouteHospitalId, activeAmbulanceId, isDispatched, reroutePulse]);
+  }, [incident, hospitals, ambulances, activeRouteHospitalId, activeAmbulanceId, isDispatched, reroutePulse, roadCoords]);
 
-  // Smoothly animate assigned ambulance along route toward incident -> target hospital
+  // Smoothly animate assigned ambulance along actual road vertices
   useEffect(() => {
-    if (!isDispatched || !activeRouteHospitalId || !activeAmbulanceId) {
-      currentAmbPosRef.current = null;
+    if (!isDispatched || !activeAmbulanceId || roadCoords.length < 2) {
+      if (!isDispatched) currentAmbPosRef.current = null;
       return;
     }
 
-    const targetHospital = hospitals.find((h) => h.id === activeRouteHospitalId);
-    const assignedAmb = ambulances.find((a) => a.id === activeAmbulanceId);
-    if (!targetHospital || !assignedAmb) return;
+    const ambKey = `amb-${activeAmbulanceId}`;
+    let idx = 0;
 
-    const ambKey = `amb-${assignedAmb.id}`;
-    const startPos: [number, number] = currentAmbPosRef.current || assignedAmb.location;
-    // Waypoints: current position -> incident (if not yet past) -> targetHospital
-    const waypoints: [number, number][] = currentAmbPosRef.current
-      ? [startPos, targetHospital.location]
-      : [startPos, incident.location, targetHospital.location];
-
-    let segmentIdx = 0;
-    let progress = 0;
+    // Step smoothly across road points so full journey takes ~14-18s regardless of vertex count
+    const stepSize = Math.max(1, Math.floor(roadCoords.length / 95));
 
     const interval = setInterval(() => {
       const marker = markersRef.current[ambKey];
-      if (!marker || segmentIdx >= waypoints.length - 1) return;
+      if (!marker) return;
 
-      progress += 0.035;
-      if (progress >= 1) {
-        progress = 0;
-        segmentIdx += 1;
-        if (segmentIdx >= waypoints.length - 1) {
-          const finalPos = waypoints[waypoints.length - 1];
-          currentAmbPosRef.current = finalPos;
-          marker.setLatLng(finalPos);
-          return;
-        }
+      if (idx >= roadCoords.length - 1) {
+        const finalPos = roadCoords[roadCoords.length - 1];
+        currentAmbPosRef.current = finalPos;
+        marker.setLatLng(finalPos);
+        clearInterval(interval);
+        return;
       }
 
-      const [lat1, lng1] = waypoints[segmentIdx];
-      const [lat2, lng2] = waypoints[segmentIdx + 1];
-      const nextPos: [number, number] = [
-        lat1 + (lat2 - lat1) * progress,
-        lng1 + (lng2 - lng1) * progress,
-      ];
+      const nextPos = roadCoords[idx];
       currentAmbPosRef.current = nextPos;
       marker.setLatLng(nextPos);
-    }, 140);
+      idx = Math.min(roadCoords.length - 1, idx + stepSize);
+    }, 150);
 
     return () => clearInterval(interval);
-  }, [isDispatched, activeRouteHospitalId, activeAmbulanceId]);
+  }, [isDispatched, activeAmbulanceId, roadCoords]);
 
-  function updateMapLayers(L: typeof import('leaflet'), map: L.Map) {
+  function updateMapLayers(
+    L: typeof import('leaflet'),
+    map: L.Map,
+    activeRoadPoints: [number, number][]
+  ) {
     // 1. Render/Update Incident Marker
     const incidentKey = 'incident';
     if (!markersRef.current[incidentKey]) {
@@ -196,17 +238,16 @@ export default function MapComponent({
     // 3. Render/Update Ambulance Markers
     ambulances.forEach((amb) => {
       const key = `amb-${amb.id}`;
-      const isDispatched = amb.status === 'EN_ROUTE' || amb.status === 'REROUTED';
-      const isAssigned = amb.id === activeAmbulanceId;
+      const isAmbActive = amb.status === 'EN_ROUTE' || amb.status === 'REROUTED';
 
       const ambIcon = L.divIcon({
         className: 'custom-amb-pin',
         html: `
           <div class="relative flex flex-col items-center">
-            <div class="w-6 h-6 ${isDispatched ? 'bg-amber-500 animate-bounce' : 'bg-slate-700'} rounded-full border border-white shadow flex items-center justify-center text-slate-950 font-black text-[10px]">
+            <div class="w-6 h-6 ${isAmbActive ? 'bg-amber-500 animate-bounce' : 'bg-slate-700'} rounded-full border border-white shadow flex items-center justify-center text-slate-950 font-black text-[10px]">
               🚑
             </div>
-            <div class="mt-0.5 whitespace-nowrap bg-slate-900/90 text-amber-300 border border-amber-500/40 text-[9px] font-mono px-1 py-0.2 rounded">
+            <div class="mt-0.5 whitespace-nowrap bg-slate-900/90 text-amber-300 border border-amber-500/40 text-[9px] font-mono px-1 py-0.5 rounded">
               ${amb.callSign} (${amb.etaMinutes}m)
             </div>
           </div>
@@ -225,44 +266,30 @@ export default function MapComponent({
       }
     });
 
-    // 4. Update Route Polyline (Incident -> Target Hospital)
-    if (activeRouteHospitalId) {
-      const targetHospital = hospitals.find((h) => h.id === activeRouteHospitalId);
-      if (targetHospital) {
-        const assignedAmb = ambulances.find((a) => a.id === activeAmbulanceId) || ambulances[0];
-        
-        // Polyline connecting Ambulance -> Incident -> Target Hospital
-        const routePoints: [number, number][] = [
-          assignedAmb.location,
-          incident.location,
-          targetHospital.location,
-        ];
-
-        if (polylineRef.current) {
-          polylineRef.current.setLatLngs(routePoints);
-          polylineRef.current.setStyle({
-            color: reroutePulse ? '#f43f5e' : '#06b6d4',
-            weight: 5,
-            opacity: 0.9,
-            dashArray: '10, 8',
-          });
-        } else {
-          polylineRef.current = L.polyline(routePoints, {
-            color: '#06b6d4',
-            weight: 5,
-            opacity: 0.9,
-            dashArray: '10, 8',
-          }).addTo(map);
-        }
-
-        // Fit bounds smoothly
-        map.fitBounds(L.latLngBounds(routePoints), {
-          padding: [50, 50],
-          maxZoom: 15,
-          animate: true,
+    // 4. Update Road-Snapped Route Polyline
+    if (activeRouteHospitalId && activeRoadPoints.length >= 2) {
+      if (polylineRef.current) {
+        polylineRef.current.setLatLngs(activeRoadPoints);
+        polylineRef.current.setStyle({
+          color: reroutePulse ? '#f43f5e' : '#06b6d4',
+          weight: 5,
+          opacity: 0.92,
+          dashArray: reroutePulse ? '10, 8' : undefined,
         });
+      } else {
+        polylineRef.current = L.polyline(activeRoadPoints, {
+          color: '#06b6d4',
+          weight: 5,
+          opacity: 0.92,
+        }).addTo(map);
       }
-    } else if (polylineRef.current) {
+
+      map.fitBounds(L.latLngBounds(activeRoadPoints), {
+        padding: [55, 55],
+        maxZoom: 15,
+        animate: true,
+      });
+    } else if (!activeRouteHospitalId && polylineRef.current) {
       polylineRef.current.remove();
       polylineRef.current = null;
     }
@@ -270,7 +297,6 @@ export default function MapComponent({
 
   return (
     <div className="relative w-full h-full min-h-[420px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl">
-      {/* Map Element */}
       <div ref={mapContainerRef} className="w-full h-full min-h-[420px]" />
 
       {/* Top Map Status HUD Overlay */}
@@ -281,18 +307,20 @@ export default function MapComponent({
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
           </span>
           <span className="text-[11px] font-mono uppercase tracking-wider font-semibold text-slate-200">
-            OpenStreetMap Live Telemetry
+            OSRM Road-Snapped Live Telemetry
           </span>
         </div>
 
         {activeRouteHospitalId && (
-          <div className={`backdrop-blur-md px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border transition-all ${
-            reroutePulse
-              ? 'bg-rose-950/90 border-rose-500 text-rose-200 animate-pulse'
-              : 'bg-cyan-950/90 border-cyan-500/80 text-cyan-200'
-          }`}>
+          <div
+            className={`backdrop-blur-md px-3 py-1.5 rounded-lg shadow-xl flex items-center gap-2 border transition-all ${
+              reroutePulse
+                ? 'bg-rose-950/90 border-rose-500 text-rose-200 animate-pulse'
+                : 'bg-cyan-950/90 border-cyan-500/80 text-cyan-200'
+            }`}
+          >
             <span className="text-[11px] font-mono font-bold tracking-wider">
-              {reroutePulse ? '⚡ ROUTE RE-CALCULATING' : '🛣️ ACTIVE CORRIDOR LOCKED'}
+              {reroutePulse ? '⚡ ROAD ROUTE RE-CALCULATING' : '🛣️ ROAD CORRIDOR LOCKED'}
             </span>
           </div>
         )}
