@@ -9,6 +9,8 @@ import ChaosSurgePanel from '@/components/ChaosSurgePanel';
 import HospitalStatusGrid from '@/components/HospitalStatusCard';
 import AuditLog from '@/components/AuditLog';
 import ToolTraceDrawer, { type ToolCallItem } from '@/components/ToolTraceDrawer';
+import GoldenHourPanel from '@/components/GoldenHourPanel';
+import type { LanguageKey } from '@/lib/languages';
 import type { Hospital, Ambulance, Incident, AuditLogEntry } from '@/lib/mockDb';
 import type { TriageResult, OrchestrationResult } from '@/lib/gemini';
 
@@ -43,6 +45,7 @@ export default function AegisVoiceDashboard() {
   const [isDispatched, setIsDispatched] = useState<boolean>(false);
   const [isSurged, setIsSurged] = useState<boolean>(false);
   const [rerouteReason, setRerouteReason] = useState<string | null>(null);
+  const [previousHospitalName, setPreviousHospitalName] = useState<string | null>(null);
   const [newHospital, setNewHospital] = useState<Hospital | null>(null);
   const [reroutePulse, setReroutePulse] = useState<boolean>(false);
 
@@ -52,6 +55,7 @@ export default function AegisVoiceDashboard() {
   const [lastVoiceReply, setLastVoiceReply] = useState<string | null>(null);
   const [modelMode, setModelMode] = useState<'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK' | null>(null);
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
+  const [selectedLanguage, setSelectedLanguage] = useState<LanguageKey>('hinglish');
 
   // Fetch initial system state
   const fetchState = useCallback(async () => {
@@ -173,6 +177,7 @@ export default function AegisVoiceDashboard() {
 
       const json = await res.json();
       if (json.success) {
+        setPreviousHospitalName(json.data.previousHospital?.name || recommendedHospital?.name || null);
         setIsSurged(true);
         setRerouteReason(json.data.rerouteReason);
         setNewHospital(json.data.newHospital);
@@ -206,6 +211,7 @@ export default function AegisVoiceDashboard() {
         setIsDispatched(false);
         setIsSurged(false);
         setRerouteReason(null);
+        setPreviousHospitalName(null);
         setNewHospital(null);
         setReroutePulse(false);
         setLastLatencyMs(null);
@@ -290,7 +296,7 @@ export default function AegisVoiceDashboard() {
         </div>
         <div className="flex flex-col">
           <span className="text-[10px] text-slate-400 uppercase">Vernacular Reach</span>
-          <span className="text-purple-300 font-bold">Hinglish · Tanglish · Hindi</span>
+          <span className="text-purple-300 font-bold">8 Indic Languages + EN</span>
         </div>
         <div className="flex flex-col">
           <span className="text-[10px] text-slate-400 uppercase">Action Loop</span>
@@ -311,6 +317,8 @@ export default function AegisVoiceDashboard() {
             maskedPayload={maskedPayload}
             lastLatencyMs={lastLatencyMs}
             lastVoiceReply={lastVoiceReply}
+            selectedLanguage={selectedLanguage}
+            onLanguageChange={setSelectedLanguage}
           />
 
           {/* Append-Only Real-Time Audit Log */}
@@ -334,6 +342,19 @@ export default function AegisVoiceDashboard() {
             toolCalls={toolCalls}
             latencyMs={lastLatencyMs}
             modelMode={modelMode}
+          />
+
+          {/* Unique Dual-Channel Golden Hour Engine: Vernacular First-Aid Coach + ER SBAR + Google Maps Corridor */}
+          <GoldenHourPanel
+            triage={triage}
+            assignedHospital={recommendedHospital}
+            previousHospitalName={previousHospitalName}
+            ambulance={selectedAmbulance}
+            incident={incident}
+            isDispatched={isDispatched}
+            isSurged={isSurged}
+            selectedLanguage={selectedLanguage}
+            onLanguageChange={setSelectedLanguage}
           />
 
           {/* Chaos / Surge Button Panel */}

@@ -12,7 +12,9 @@ import {
   Volume2,
   VolumeX,
   Zap,
+  Globe,
 } from 'lucide-react';
+import { LANGUAGES, LANGUAGE_LIST, type LanguageKey } from '@/lib/languages';
 
 interface VoicePanelProps {
   onAudioTriageResult: (data: {
@@ -30,25 +32,9 @@ interface VoicePanelProps {
   maskedPayload: string;
   lastLatencyMs: number | null;
   lastVoiceReply: string | null;
+  selectedLanguage: LanguageKey;
+  onLanguageChange: (lang: LanguageKey) => void;
 }
-
-const SCENARIOS = {
-  hinglish: {
-    label: 'Hinglish (Trauma)',
-    langCode: 'hi-IN',
-    language: 'Hinglish',
-    text: 'Hello, main Rajesh bol raha hoon, phone 9876543210. MG Road pe accident hua hai, patient ko chest pain aur heavy bleeding hai.',
-  },
-  tanglish: {
-    label: 'Tanglish (Cardiac ICU)',
-    langCode: 'ta-IN',
-    language: 'Tanglish',
-    text: 'Vanakkam, en peru Karthik, number 9840123456. Anna Salai bus stop kitta patient-ku severe breathing problem and sudden collapse aagiduchu, urgent ICU venum!',
-  },
-};
-
-const BARGE_IN_TEXT =
-  'Ruko! Patient abhi unconscious ho gaya hai aur cardiac arrest symptoms hain — urgent ICU aur ALS ambulance bhejo!';
 
 export default function VoicePanel({
   onAudioTriageResult,
@@ -58,20 +44,22 @@ export default function VoicePanel({
   maskedPayload,
   lastLatencyMs,
   lastVoiceReply,
+  selectedLanguage,
+  onLanguageChange,
 }: VoicePanelProps) {
   const [isRecording, setIsRecording] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [activeSpeaker, setActiveSpeaker] = useState<'CALLER' | 'VANI' | null>(null);
   const [fieldNoiseOn, setFieldNoiseOn] = useState(false);
   const [bargeInTriggered, setBargeInTriggered] = useState(false);
-  const [selectedLang, setSelectedLang] = useState<'hinglish' | 'tanglish'>('hinglish');
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const noiseSourceRef = useRef<AudioBufferSourceNode | null>(null);
 
-  // Cleanup ambient noise on unmount
+  const activeLangCfg = LANGUAGES[selectedLanguage] || LANGUAGES.hinglish;
+
   useEffect(() => {
     return () => {
       if (noiseSourceRef.current) {
@@ -87,7 +75,6 @@ export default function VoicePanel({
     };
   }, []);
 
-  // Toggle realistic low-volume ambient street noise (Web Audio API)
   const toggleFieldNoise = () => {
     if (fieldNoiseOn) {
       try {
@@ -101,7 +88,9 @@ export default function VoicePanel({
     }
 
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = audioCtxRef.current || new AudioCtx();
       audioCtxRef.current = ctx;
 
@@ -111,7 +100,6 @@ export default function VoicePanel({
       let lastOut = 0.0;
       for (let i = 0; i < bufferSize; i++) {
         const white = Math.random() * 2 - 1;
-        // Brown/street rumble filter
         data[i] = (lastOut + 0.03 * white) / 1.03;
         lastOut = data[i];
       }
@@ -121,7 +109,7 @@ export default function VoicePanel({
       noise.loop = true;
 
       const gain = ctx.createGain();
-      gain.gain.value = 0.08; // Subtle realistic field background noise
+      gain.gain.value = 0.08;
 
       noise.connect(gain);
       gain.connect(ctx.destination);
@@ -156,13 +144,12 @@ export default function VoicePanel({
     window.speechSynthesis.speak(utterance);
   };
 
-  // Trigger 1-Click Multilingual Demo Call
-  const handleReplayDemo = async (scenarioKey: 'hinglish' | 'tanglish') => {
-    setSelectedLang(scenarioKey);
+  const handleReplayDemo = async (langKey: LanguageKey = selectedLanguage) => {
+    onLanguageChange(langKey);
     setBargeInTriggered(false);
     setIsLoading(true);
-    const sc = SCENARIOS[scenarioKey];
-    speakText(sc.text, sc.langCode, 'CALLER');
+    const sc = LANGUAGES[langKey];
+    speakText(sc.demoTranscript, sc.speechLang, 'CALLER');
 
     const t0 = performance.now();
     try {
@@ -170,8 +157,8 @@ export default function VoicePanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: sc.text,
-          language: sc.language,
+          text: sc.demoTranscript,
+          language: sc.label,
           isBargeIn: false,
         }),
       });
@@ -179,7 +166,6 @@ export default function VoicePanel({
       const clientLatency = Math.round(performance.now() - t0);
       if (data.success) {
         onAudioTriageResult({ ...data, latencyMs: data.latencyMs || clientLatency });
-        // Turn-taking: Vani replies aloud after caller intake
         if (data.orchestration?.voiceReply) {
           setTimeout(() => {
             speakText(data.orchestration.voiceReply, 'en-IN', 'VANI');
@@ -193,9 +179,7 @@ export default function VoicePanel({
     }
   };
 
-  // Mid-Sentence Interruption (Barge-In)
   const handleBargeIn = async () => {
-    // Immediately interrupt Vani's speech output
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -204,7 +188,8 @@ export default function VoicePanel({
     setBargeInTriggered(true);
     setIsLoading(true);
 
-    speakText(BARGE_IN_TEXT, 'hi-IN', 'CALLER');
+    const sc = activeLangCfg;
+    speakText(sc.bargeInTranscript, sc.speechLang, 'CALLER');
 
     const t0 = performance.now();
     try {
@@ -212,15 +197,19 @@ export default function VoicePanel({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: BARGE_IN_TEXT,
-          language: 'Hinglish (Barge-In)',
+          text: sc.bargeInTranscript,
+          language: `${sc.label} (Barge-In)`,
           isBargeIn: true,
         }),
       });
       const data = await res.json();
       const clientLatency = Math.round(performance.now() - t0);
       if (data.success) {
-        onAudioTriageResult({ ...data, latencyMs: data.latencyMs || clientLatency, isBargeIn: true });
+        onAudioTriageResult({
+          ...data,
+          latencyMs: data.latencyMs || clientLatency,
+          isBargeIn: true,
+        });
         if (data.orchestration?.voiceReply) {
           setTimeout(() => {
             speakText(data.orchestration.voiceReply, 'en-IN', 'VANI');
@@ -234,7 +223,6 @@ export default function VoicePanel({
     }
   };
 
-  // Live Microphone Recording (with automatic barge-in cancellation)
   const startRecording = async () => {
     const wasVaniSpeaking = isSpeaking && activeSpeaker === 'VANI';
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -270,7 +258,7 @@ export default function VoicePanel({
               body: JSON.stringify({
                 audioBase64: base64Data,
                 mimeType: 'audio/webm',
-                language: 'Live Mic',
+                language: `Live Mic (${activeLangCfg.label})`,
                 isBargeIn: wasVaniSpeaking,
               }),
             });
@@ -296,7 +284,7 @@ export default function VoicePanel({
       setIsRecording(true);
     } catch (err) {
       console.warn('Microphone permission denied or not available:', err);
-      alert('Microphone access unavailable or denied. Use the Hinglish / Tanglish Demo Call buttons.');
+      alert('Microphone access unavailable or denied. Use the Replay Demo Call button for any language.');
     }
   };
 
@@ -314,12 +302,11 @@ export default function VoicePanel({
         <div className="flex items-center gap-2">
           <div className="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></div>
           <h2 className="text-sm font-bold tracking-wide uppercase text-slate-100">
-            Voice &amp; Vernacular Call Intake
+            Pan-India Voice Call Intake
           </h2>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Ambient Field Noise Toggle */}
           <button
             onClick={toggleFieldNoise}
             title="Simulate realistic street/traffic background noise"
@@ -342,13 +329,32 @@ export default function VoicePanel({
         </div>
       </div>
 
-      {/* Action Buttons: Live Mic + 2 Vernacular Scenarios */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        {/* Live Mic Button */}
+      {/* All-India Language Selector Bar */}
+      <div className="flex items-center justify-between gap-2 bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-2 flex-wrap">
+        <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5">
+          <Globe className="w-3.5 h-3.5 text-cyan-400" />
+          Caller Language (8 Indic + EN):
+        </span>
+        <select
+          value={selectedLanguage}
+          onChange={(e) => onLanguageChange(e.target.value as LanguageKey)}
+          disabled={isLoading}
+          className="bg-slate-900 border border-cyan-800/70 text-cyan-200 text-xs font-mono font-bold rounded px-2.5 py-1 focus:outline-none focus:ring-1 focus:ring-cyan-500"
+        >
+          {LANGUAGE_LIST.map((lang) => (
+            <option key={lang.key} value={lang.key}>
+              {lang.label} ({lang.nativeTag})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Action Buttons: Live Mic + Selected Language Demo + Quick Tanglish/Hinglish Toggle */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           onClick={isRecording ? stopRecording : startRecording}
           disabled={isLoading}
-          className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-semibold text-[11px] tracking-wider transition-all cursor-pointer shadow-lg ${
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg font-semibold text-xs tracking-wider transition-all cursor-pointer shadow-lg ${
             isRecording
               ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse ring-4 ring-rose-500/30'
               : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
@@ -356,51 +362,32 @@ export default function VoicePanel({
         >
           {isRecording ? (
             <>
-              <MicOff className="w-3.5 h-3.5 text-white" />
-              <span>STOP MIC</span>
+              <MicOff className="w-4 h-4 text-white" />
+              <span>STOP MIC (ANY LANGUAGE)</span>
             </>
           ) : (
             <>
-              <Mic className="w-3.5 h-3.5 text-rose-400" />
-              <span>LIVE MIC</span>
+              <Mic className="w-4 h-4 text-rose-400" />
+              <span>LIVE MIC (ANY LANGUAGE)</span>
             </>
           )}
         </button>
 
-        {/* Scenario 1: Hinglish */}
         <button
-          onClick={() => handleReplayDemo('hinglish')}
+          onClick={() => handleReplayDemo(selectedLanguage)}
           disabled={isLoading || isRecording}
-          className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-bold text-[11px] tracking-wider transition-all cursor-pointer shadow-lg ${
-            selectedLang === 'hinglish' && isSpeaking && activeSpeaker === 'CALLER'
+          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg font-bold text-xs tracking-wider transition-all cursor-pointer shadow-lg ${
+            isSpeaking && activeSpeaker === 'CALLER'
               ? 'bg-amber-600 text-white ring-2 ring-amber-400/50'
               : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white'
           }`}
         >
           {isLoading ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            <RefreshCw className="w-4 h-4 animate-spin" />
           ) : (
-            <Play className="w-3.5 h-3.5 fill-white" />
+            <Play className="w-4 h-4 fill-white" />
           )}
-          <span>HINGLISH CALL</span>
-        </button>
-
-        {/* Scenario 2: Tanglish */}
-        <button
-          onClick={() => handleReplayDemo('tanglish')}
-          disabled={isLoading || isRecording}
-          className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-bold text-[11px] tracking-wider transition-all cursor-pointer shadow-lg ${
-            selectedLang === 'tanglish' && isSpeaking && activeSpeaker === 'CALLER'
-              ? 'bg-amber-600 text-white ring-2 ring-amber-400/50'
-              : 'bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white'
-          }`}
-        >
-          {isLoading ? (
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-          ) : (
-            <Play className="w-3.5 h-3.5 fill-white" />
-          )}
-          <span>TANGLISH CALL</span>
+          <span>REPLAY {activeLangCfg.nativeTag} CALL</span>
         </button>
       </div>
 
@@ -439,10 +426,10 @@ export default function VoicePanel({
           <div className="w-1 h-4 bg-cyan-500 animate-pulse delay-200"></div>
           <span className="text-[11px] font-mono text-cyan-300 ml-2">
             {isRecording
-              ? 'Listening (Live Mic — Hinglish / Tanglish / Hindi / English)...'
+              ? 'Listening (Any Indian Language / Code-Switched Speech)...'
               : activeSpeaker === 'VANI'
               ? 'Vani responding aloud (click Interrupt Mid-Sentence to test barge-in)...'
-              : 'Streaming caller vernacular audio...'}
+              : `Streaming ${activeLangCfg.label} emergency audio...`}
           </span>
         </div>
       )}
@@ -461,7 +448,6 @@ export default function VoicePanel({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {/* Raw Transcript (Left) */}
           <div className="bg-slate-950/90 border border-slate-800 rounded-lg p-3 flex flex-col justify-between">
             <div className="text-[10px] font-mono uppercase text-slate-400 mb-1 flex items-center justify-between">
               <span>Raw Audio Transcript</span>
@@ -470,13 +456,12 @@ export default function VoicePanel({
             <p className="text-xs font-mono text-slate-300 leading-relaxed min-h-[50px]">
               {rawTranscript || (
                 <span className="text-slate-600 italic">
-                  Use Live Mic, Hinglish Call, or Tanglish Call to start real-time voice triage.
+                  Pick any of 8 languages above and click Replay Call, or speak live into the mic.
                 </span>
               )}
             </p>
           </div>
 
-          {/* Masked Payload (Right) */}
           <div className="bg-slate-950/90 border border-cyan-900/60 rounded-lg p-3 flex flex-col justify-between">
             <div className="text-[10px] font-mono uppercase text-cyan-400 mb-1 flex items-center justify-between">
               <span>Sanitized Payload (To Gemini)</span>
