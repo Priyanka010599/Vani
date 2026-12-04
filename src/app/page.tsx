@@ -8,6 +8,7 @@ import HITLActionBar from '@/components/HITLActionBar';
 import ChaosSurgePanel from '@/components/ChaosSurgePanel';
 import HospitalStatusGrid from '@/components/HospitalStatusCard';
 import AuditLog from '@/components/AuditLog';
+import ToolTraceDrawer, { type ToolCallItem } from '@/components/ToolTraceDrawer';
 import type { Hospital, Ambulance, Incident, AuditLogEntry } from '@/lib/mockDb';
 import type { TriageResult, OrchestrationResult } from '@/lib/gemini';
 
@@ -50,6 +51,7 @@ export default function AegisVoiceDashboard() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
   const [lastVoiceReply, setLastVoiceReply] = useState<string | null>(null);
   const [modelMode, setModelMode] = useState<'GEMINI_LIVE' | 'DETERMINISTIC_FALLBACK' | null>(null);
+  const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
 
   // Fetch initial system state
   const fetchState = useCallback(async () => {
@@ -94,6 +96,9 @@ export default function AegisVoiceDashboard() {
       if (orch.modelMode) {
         setModelMode(orch.modelMode);
       }
+      if (orch.toolCallLogs) {
+        setToolCalls(orch.toolCallLogs);
+      }
       if (orch.recommendedHospital) {
         setRecommendedHospital(orch.recommendedHospital as unknown as Hospital);
       }
@@ -126,6 +131,23 @@ export default function AegisVoiceDashboard() {
       const json = await res.json();
       if (json.success) {
         setIsDispatched(true);
+        setToolCalls((prev) => [
+          ...prev,
+          {
+            tool: 'dispatch_ambulance',
+            input: {
+              ambulanceId: selectedAmbulance?.id || 'amb-als-01',
+              hospitalId: recommendedHospital?.id || 'hosp-apollo',
+              approvedSeverity,
+            },
+            output: {
+              status: 'EN_ROUTE',
+              ambulance: json.data?.ambulance?.callSign || 'Vani ALS-01',
+              hospital: json.data?.hospital?.name,
+              etaMinutes: json.data?.ambulance?.etaMinutes,
+            },
+          },
+        ]);
         fetchState();
       }
     } catch (err) {
@@ -189,6 +211,7 @@ export default function AegisVoiceDashboard() {
         setLastLatencyMs(null);
         setLastVoiceReply(null);
         setModelMode(null);
+        setToolCalls([]);
         fetchState();
       }
     } catch (err) {
@@ -306,6 +329,13 @@ export default function AegisVoiceDashboard() {
             isLoading={isLoading}
           />
 
+          {/* Live Gemini Function Calling Trace */}
+          <ToolTraceDrawer
+            toolCalls={toolCalls}
+            latencyMs={lastLatencyMs}
+            modelMode={modelMode}
+          />
+
           {/* Chaos / Surge Button Panel */}
           <ChaosSurgePanel
             assignedHospital={recommendedHospital}
@@ -326,6 +356,7 @@ export default function AegisVoiceDashboard() {
                 ambulances={ambulances}
                 activeRouteHospitalId={recommendedHospital?.id || null}
                 activeAmbulanceId={selectedAmbulance?.id || (ambulances[0]?.id ?? null)}
+                isDispatched={isDispatched}
                 reroutePulse={reroutePulse}
               />
             )}

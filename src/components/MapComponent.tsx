@@ -9,6 +9,7 @@ interface MapComponentProps {
   ambulances: Ambulance[];
   activeRouteHospitalId: string | null;
   activeAmbulanceId: string | null;
+  isDispatched: boolean;
   reroutePulse: boolean;
 }
 
@@ -18,12 +19,14 @@ export default function MapComponent({
   ambulances,
   activeRouteHospitalId,
   activeAmbulanceId,
+  isDispatched,
   reroutePulse,
 }: MapComponentProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markersRef = useRef<{ [key: string]: L.Marker }>({});
   const polylineRef = useRef<L.Polyline | null>(null);
+  const currentAmbPosRef = useRef<[number, number] | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -73,7 +76,57 @@ export default function MapComponent({
       const L = LModule.default;
       updateMapLayers(L, mapInstanceRef.current!);
     });
-  }, [incident, hospitals, ambulances, activeRouteHospitalId, activeAmbulanceId, reroutePulse]);
+  }, [incident, hospitals, ambulances, activeRouteHospitalId, activeAmbulanceId, isDispatched, reroutePulse]);
+
+  // Smoothly animate assigned ambulance along route toward incident -> target hospital
+  useEffect(() => {
+    if (!isDispatched || !activeRouteHospitalId || !activeAmbulanceId) {
+      currentAmbPosRef.current = null;
+      return;
+    }
+
+    const targetHospital = hospitals.find((h) => h.id === activeRouteHospitalId);
+    const assignedAmb = ambulances.find((a) => a.id === activeAmbulanceId);
+    if (!targetHospital || !assignedAmb) return;
+
+    const ambKey = `amb-${assignedAmb.id}`;
+    const startPos: [number, number] = currentAmbPosRef.current || assignedAmb.location;
+    // Waypoints: current position -> incident (if not yet past) -> targetHospital
+    const waypoints: [number, number][] = currentAmbPosRef.current
+      ? [startPos, targetHospital.location]
+      : [startPos, incident.location, targetHospital.location];
+
+    let segmentIdx = 0;
+    let progress = 0;
+
+    const interval = setInterval(() => {
+      const marker = markersRef.current[ambKey];
+      if (!marker || segmentIdx >= waypoints.length - 1) return;
+
+      progress += 0.035;
+      if (progress >= 1) {
+        progress = 0;
+        segmentIdx += 1;
+        if (segmentIdx >= waypoints.length - 1) {
+          const finalPos = waypoints[waypoints.length - 1];
+          currentAmbPosRef.current = finalPos;
+          marker.setLatLng(finalPos);
+          return;
+        }
+      }
+
+      const [lat1, lng1] = waypoints[segmentIdx];
+      const [lat2, lng2] = waypoints[segmentIdx + 1];
+      const nextPos: [number, number] = [
+        lat1 + (lat2 - lat1) * progress,
+        lng1 + (lng2 - lng1) * progress,
+      ];
+      currentAmbPosRef.current = nextPos;
+      marker.setLatLng(nextPos);
+    }, 140);
+
+    return () => clearInterval(interval);
+  }, [isDispatched, activeRouteHospitalId, activeAmbulanceId]);
 
   function updateMapLayers(L: typeof import('leaflet'), map: L.Map) {
     // 1. Render/Update Incident Marker
@@ -166,6 +219,9 @@ export default function MapComponent({
         markersRef.current[key] = L.marker(amb.location, { icon: ambIcon }).addTo(map);
       } else {
         markersRef.current[key].setIcon(ambIcon);
+        if (!isDispatched) {
+          markersRef.current[key].setLatLng(amb.location);
+        }
       }
     });
 
