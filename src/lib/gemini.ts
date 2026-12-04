@@ -122,7 +122,7 @@ export async function runOrchestrator(maskedTranscript: string): Promise<Orchest
     try {
       const ai = new GoogleGenAI({ apiKey });
       
-      const systemInstruction = `You are AegisVoice, an expert emergency dispatch orchestrator.
+      const systemInstruction = `You are Vani, an expert emergency dispatch orchestrator.
 You receive a caller's MASKED emergency transcript in Hindi, English, or Hinglish.
 Your job is to:
 1. Reason about the medical urgency and call "suggest_triage" with severity (CRITICAL, HIGH, MODERATE), suspected_condition, required_facility (TRAUMA, ICU, GENERAL), and confidence_note.

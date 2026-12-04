@@ -190,8 +190,8 @@ export default function AegisVoiceDashboard() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-black tracking-tight text-white flex items-center gap-1.5 font-mono">
-                AEGIS<span className="text-cyan-400">VOICE</span>
+              <h1 className="text-lg font-black tracking-wider text-white flex items-center gap-1.5 font-mono">
+                VA<span className="text-cyan-400">NI</span>
               </h1>
               <span className="text-[10px] font-mono font-bold bg-cyan-950 text-cyan-300 border border-cyan-800/80 px-2 py-0.5 rounded uppercase">
                 Agentic Dispatch

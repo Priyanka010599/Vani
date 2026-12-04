@@ -34,24 +34,20 @@ export default function MapComponent({
 
       const L = (await import('leaflet')).default;
 
-      // Initialize map centered at Bengaluru Central
+      // Initialize map centered at Bengaluru Central with clean spread
       const map = L.map(mapContainerRef.current, {
-        center: [12.9725, 77.6040],
-        zoom: 14,
+        center: [12.9685, 77.6035],
+        zoom: 13,
         zoomControl: false,
       });
 
       L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-      // CartoDB Dark Matter tile layer for emergency cockpit look
-      L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-        {
-          attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-          subdomains: 'abcd',
-          maxZoom: 19,
-        }
-      ).addTo(map);
+      // Free OpenStreetMap tiles (zero API key required) styled dark via .leaflet-tile-pane CSS
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19,
+      }).addTo(map);
 
       mapInstanceRef.current = map;
 

@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Vani (AegisVoice) | Voice-Driven Agentic Emergency Dispatch',
+  title: 'Vani | Voice-Driven Agentic Emergency Dispatch',
   description:
-    'AI-Powered Multilingual Emergency Dispatch Dashboard with Gemini 2.5 Flash, Zero-Trust PII Masking, and Chaos Surge Rerouting.',
+    'Vani — AI-Powered Multilingual Emergency Dispatch Dashboard with Gemini 2.5 Flash, Zero-Trust PII Masking, and Chaos Surge Rerouting.',
 };
 
 export default function RootLayout({

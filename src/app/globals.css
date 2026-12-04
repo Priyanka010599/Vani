@@ -35,10 +35,21 @@ body {
   background: #475569;
 }
 
-/* Leaflet dark tweaks */
+/* Leaflet dark tactical map styling (free OSM tiles, zero API key) */
 .leaflet-container {
   background: #070b14 !important;
   font-family: var(--font-jetbrains-mono), monospace !important;
+}
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(80%);
+}
+.leaflet-control-attribution {
+  background: rgba(15, 23, 42, 0.75) !important;
+  color: #94a3b8 !important;
+  font-size: 9px !important;
+}
+.leaflet-control-attribution a {
+  color: #38bdf8 !important;
 }
 
 /* Pulsing radar animations */

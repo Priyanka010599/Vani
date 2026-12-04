@@ -58,8 +58,8 @@ const INITIAL_HOSPITALS: Hospital[] = [
   {
     id: 'hosp-apollo',
     name: 'Apollo Speciality Hospital',
-    location: [12.9719, 77.5937],
-    address: 'Vittal Mallya / MG Road Corridor',
+    location: [12.9720, 77.5780],
+    address: 'Vittal Mallya / MG Road West',
     traumaBeds: 3,
     icuBeds: 5,
     generalBeds: 14,
@@ -69,8 +69,8 @@ const INITIAL_HOSPITALS: Hospital[] = [
   {
     id: 'hosp-care',
     name: 'Care Super Speciality & Trauma Center',
-    location: [12.9642, 77.6080],
-    address: 'Richmond Road, Central Zone',
+    location: [12.9610, 77.6300],
+    address: 'Indiranagar / Richmond East',
     traumaBeds: 5,
     icuBeds: 8,
     generalBeds: 20,
@@ -80,7 +80,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
   {
     id: 'hosp-fortis',
     name: 'Fortis Emergency Center',
-    location: [12.9856, 77.5960],
+    location: [12.9960, 77.5900],
     address: 'Cunningham Road Medical Hub',
     traumaBeds: 2,
     icuBeds: 4,
@@ -91,7 +91,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
   {
     id: 'hosp-stphilo',
     name: 'St. Philomena Urgent Care',
-    location: [12.9490, 77.6130],
+    location: [12.9440, 77.6050],
     address: 'Hosur Road South Extension',
     traumaBeds: 0,
     icuBeds: 2,
@@ -104,9 +104,9 @@ const INITIAL_HOSPITALS: Hospital[] = [
 const INITIAL_AMBULANCES: Ambulance[] = [
   {
     id: 'amb-als-01',
-    callSign: 'Aegis ALS-01',
+    callSign: 'Vani ALS-01',
     type: 'ALS',
-    location: [12.9730, 77.6020],
+    location: [12.9820, 77.6180],
     status: 'AVAILABLE',
     etaMinutes: 4,
     assignedHospitalId: null,
@@ -114,9 +114,9 @@ const INITIAL_AMBULANCES: Ambulance[] = [
   },
   {
     id: 'amb-bls-02',
-    callSign: 'Aegis BLS-02',
+    callSign: 'Vani BLS-02',
     type: 'BLS',
-    location: [12.9620, 77.6150],
+    location: [12.9560, 77.5840],
     status: 'AVAILABLE',
     etaMinutes: 7,
     assignedHospitalId: null,
@@ -124,9 +124,9 @@ const INITIAL_AMBULANCES: Ambulance[] = [
   },
   {
     id: 'amb-als-03',
-    callSign: 'Aegis ALS-03',
+    callSign: 'Vani ALS-03',
     type: 'ALS',
-    location: [12.9890, 77.5910],
+    location: [12.9930, 77.6240],
     status: 'AVAILABLE',
     etaMinutes: 12,
     assignedHospitalId: null,
@@ -158,7 +158,7 @@ function getStore(): MockDbStore {
           id: 'log-init',
           timestamp: new Date().toLocaleTimeString(),
           category: 'AUDIT' as const,
-          message: 'AegisVoice Emergency Dispatch System initialized. Telemetry live.',
+          message: 'Vani Emergency Dispatch System initialized. Telemetry live.',
         },
       ],
     };

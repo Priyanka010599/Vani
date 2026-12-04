@@ -112,7 +112,7 @@ export default function HITLActionBar({
           {recommendedHospital && (
             <div className="flex items-center gap-3 text-xs font-mono text-slate-300 mt-1 flex-wrap">
               <span className="flex items-center gap-1 text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-800/60">
-                🚑 Assigned Unit: {selectedAmbulance?.callSign || 'Aegis ALS-01'} ({selectedAmbulance?.etaMinutes || 4}m ETA)
+                🚑 Assigned Unit: {selectedAmbulance?.callSign || 'Vani ALS-01'} ({selectedAmbulance?.etaMinutes || 4}m ETA)
               </span>
               <span className="flex items-center gap-1 text-emerald-300 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/60">
                 🏥 Target Hospital: {recommendedHospital.name} ({recommendedHospital.traumaBeds} Trauma Beds)
