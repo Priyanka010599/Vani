@@ -1,17 +1,22 @@
 import { NextResponse } from 'next/server';
 import { addAuditLog, checkHospitalCapacity, getMockState } from '@/lib/mockDb';
 
-type Facility = 'TRAUMA' | 'ICU' | 'GENERAL';
-type Severity = 'CRITICAL' | 'HIGH' | 'MODERATE';
+const VALID_FACILITIES = ['TRAUMA', 'ICU', 'GENERAL'] as const;
+const VALID_SEVERITIES = ['CRITICAL', 'HIGH', 'MODERATE'] as const;
 
-function normalizeFacility(val: unknown): Facility {
-  if (val === 'ICU' || val === 'GENERAL' || val === 'TRAUMA') return val;
-  return 'TRAUMA';
+type Facility = (typeof VALID_FACILITIES)[number];
+type Severity = (typeof VALID_SEVERITIES)[number];
+
+function isValidFacility(val: unknown): val is Facility {
+  return typeof val === 'string' && (VALID_FACILITIES as readonly string[]).includes(val);
 }
 
-function normalizeSeverity(val: unknown): Severity {
-  if (val === 'CRITICAL' || val === 'HIGH' || val === 'MODERATE') return val;
-  return 'CRITICAL';
+function isValidSeverity(val: unknown): val is Severity {
+  return typeof val === 'string' && (VALID_SEVERITIES as readonly string[]).includes(val);
+}
+
+function isNonEmptyString(val: unknown): val is string {
+  return typeof val === 'string' && val.trim().length > 0;
 }
 
 export async function POST(
@@ -28,17 +33,59 @@ export async function POST(
     >;
 
     if (name === 'suggest_triage') {
+      if (!isValidSeverity(args.severity)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: `severity required, one of ${VALID_SEVERITIES.join(', ')}`,
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!isNonEmptyString(args.suspected_condition)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: 'suspected_condition required (non-empty string)',
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!isValidFacility(args.required_facility)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: `required_facility required, one of ${VALID_FACILITIES.join(', ')}`,
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
+      if (!isNonEmptyString(args.confidence_note)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: 'confidence_note required (non-empty string)',
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
       const triage = {
-        severity: normalizeSeverity(args.severity),
-        suspected_condition:
-          typeof args.suspected_condition === 'string' && args.suspected_condition.trim()
-            ? args.suspected_condition.trim()
-            : 'Acute Emergency',
-        required_facility: normalizeFacility(args.required_facility),
-        confidence_note:
-          typeof args.confidence_note === 'string' && args.confidence_note.trim()
-            ? args.confidence_note.trim()
-            : 'Assessed via Gemini Live audio session.',
+        severity: args.severity,
+        suspected_condition: args.suspected_condition.trim(),
+        required_facility: args.required_facility,
+        confidence_note: args.confidence_note.trim(),
       };
 
       const state = getMockState();
@@ -64,7 +111,19 @@ export async function POST(
     }
 
     if (name === 'check_hospital_capacity') {
-      const facilityType = normalizeFacility(args.facilityType);
+      if (!isValidFacility(args.facilityType)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: `facilityType required, one of ${VALID_FACILITIES.join(', ')}`,
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
+      const facilityType = args.facilityType;
       const hospitals = checkHospitalCapacity(facilityType);
       const state = getMockState();
       const availableAmbulances = state.ambulances.filter((a) => a.status === 'AVAILABLE');
@@ -89,12 +148,21 @@ export async function POST(
 
     if (name === 'propose_dispatch') {
       const state = getMockState();
-      const hospitalId = typeof args.hospitalId === 'string' ? args.hospitalId : '';
-      const ambulanceId = typeof args.ambulanceId === 'string' ? args.ambulanceId : '';
-      const reason =
-        typeof args.reason === 'string' && args.reason.trim()
-          ? args.reason.trim()
-          : 'Proposed by Gemini Live based on verified capacity and proximity.';
+      const hospitalId = isNonEmptyString(args.hospitalId) ? args.hospitalId.trim() : '';
+      const ambulanceId = isNonEmptyString(args.ambulanceId) ? args.ambulanceId.trim() : '';
+
+      if (!isNonEmptyString(args.reason)) {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: 'reason required (non-empty string explaining hospital and ambulance choice)',
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+      const reason = args.reason.trim();
 
       const hospital = state.hospitals.find((h) => h.id === hospitalId);
       const ambulance = state.ambulances.find((a) => a.id === ambulanceId);

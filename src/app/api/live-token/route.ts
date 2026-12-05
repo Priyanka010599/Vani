@@ -32,9 +32,6 @@ export async function POST() {
         uses: 1,
         newSessionExpireTime,
         expireTime,
-        liveConnectConstraints: {
-          model,
-        },
       },
     });
 
