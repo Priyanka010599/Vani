@@ -123,6 +123,18 @@ export async function POST(
         );
       }
 
+      if (ambulance.status !== 'AVAILABLE') {
+        return NextResponse.json(
+          {
+            success: false,
+            tool: name,
+            error: `Ambulance "${ambulanceId}" is not available (status: ${ambulance.status}). Call check_hospital_capacity again and choose an available ambulance ID.`,
+            durationMs: Date.now() - startedAt,
+          },
+          { status: 400 }
+        );
+      }
+
       addAuditLog(
         'TOOL_CALL',
         `TOOL [propose_dispatch]: Proposed ${ambulance.callSign} -> ${hospital.name} (awaiting HITL approval). Reason: ${reason}`,

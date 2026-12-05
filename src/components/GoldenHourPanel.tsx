@@ -77,12 +77,37 @@ export default function GoldenHourPanel({
 
   const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${incLat},${incLng}&destination=${hospLat},${hospLng}&travelmode=driving`;
 
-  const speakCoach = () => {
+  const loadVoices = (): Promise<SpeechSynthesisVoice[]> => {
+    const existing = window.speechSynthesis.getVoices();
+    if (existing.length > 0) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.speechSynthesis.removeEventListener('voiceschanged', onChanged);
+        resolve(window.speechSynthesis.getVoices());
+      };
+      const onChanged = () => done();
+      window.speechSynthesis.addEventListener('voiceschanged', onChanged);
+      setTimeout(done, 500);
+    });
+  };
+
+  const speakCoach = async () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(coach.spoken);
     u.lang = langCfg.speechLang;
+    const voices = await loadVoices();
+    const langPrefix = langCfg.speechLang.split('-')[0].toLowerCase();
+    const femaleHint = /female|zira|heera|neerja|swara|aria|samantha|victoria|google.*female|priya|aditi/i;
+    const preferred =
+      voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix) && femaleHint.test(v.name)) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+    if (preferred) u.voice = preferred;
     u.rate = 0.98;
+    u.pitch = 1.1;
     window.speechSynthesis.speak(u);
   };
 

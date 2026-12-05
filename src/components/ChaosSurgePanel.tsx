@@ -14,6 +14,23 @@ interface ChaosSurgePanelProps {
   newHospital: Hospital | null;
 }
 
+function loadVoices(): Promise<SpeechSynthesisVoice[]> {
+  const existing = window.speechSynthesis.getVoices();
+  if (existing.length > 0) return Promise.resolve(existing);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.speechSynthesis.removeEventListener('voiceschanged', onChanged);
+      resolve(window.speechSynthesis.getVoices());
+    };
+    const onChanged = () => done();
+    window.speechSynthesis.addEventListener('voiceschanged', onChanged);
+    setTimeout(done, 500);
+  });
+}
+
 export default function ChaosSurgePanel({
   assignedHospital,
   isDispatched,
@@ -23,21 +40,27 @@ export default function ChaosSurgePanel({
   rerouteReason,
   newHospital,
 }: ChaosSurgePanelProps) {
-  // Dispatch voice announcement via Web Speech API
-  const speakRerouteAlert = (reason: string) => {
+  // Dispatch voice announcement via Web Speech API (prefer female voice)
+  const speakRerouteAlert = React.useCallback(async (reason: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(reason);
-    utterance.rate = 1.05;
-    utterance.pitch = 1.0;
+    const voices = await loadVoices();
+    const femaleHint = /female|zira|heera|neerja|swara|aria|samantha|victoria|google.*female|priya|aditi/i;
+    const preferred =
+      voices.find((v) => v.lang.toLowerCase().includes('en-in') && femaleHint.test(v.name)) ||
+      voices.find((v) => femaleHint.test(v.name));
+    if (preferred) utterance.voice = preferred;
+    utterance.rate = 1.02;
+    utterance.pitch = 1.1;
     window.speechSynthesis.speak(utterance);
-  };
+  }, []);
 
   React.useEffect(() => {
     if (rerouteReason) {
-      speakRerouteAlert(rerouteReason);
+      void speakRerouteAlert(rerouteReason);
     }
-  }, [rerouteReason]);
+  }, [rerouteReason, speakRerouteAlert]);
 
   const handleSurgeClick = () => {
     onSimulateSurge();
