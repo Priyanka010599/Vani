@@ -6,6 +6,7 @@ import { buildBaseLiveConfig } from './liveConfig';
 export type LiveConnectionState =
   | 'idle'
   | 'connecting'
+  | 'reconnecting'
   | 'listening'
   | 'speaking'
   | 'interrupted'
@@ -34,6 +35,7 @@ export interface LiveSessionCallbacks {
   onTurnComplete?: () => void;
   onToolCallExecuted?: (record: LiveToolCallRecord) => void;
   onAudioUsageUpdate?: (usage: { inputSeconds: number; outputSeconds: number }) => void;
+  onStatusNotice?: (notice: string | null) => void;
   onError?: (message: string) => void;
   onAuditEvent?: () => void;
 }
@@ -78,6 +80,9 @@ export class GeminiLiveClient {
   private inputSamplesSent = 0;
   private outputSamplesReceived = 0;
   private modelName = '';
+  private lastConnectOptions: LiveConnectOptions = {};
+  private reconnectAttempts = 0;
+  private manualDisconnect = false;
 
   constructor(callbacks: LiveSessionCallbacks = {}) {
     this.callbacks = callbacks;
@@ -102,17 +107,30 @@ export class GeminiLiveClient {
       .catch((err) => console.warn('Audit log post failed:', err));
   }
 
-  public async connect(options: LiveConnectOptions = {}): Promise<void> {
-    if (this.state === 'connecting' || this.state === 'listening' || this.state === 'speaking') {
+  public async connect(options: LiveConnectOptions = {}, isReconnect = false): Promise<void> {
+    if (
+      !isReconnect &&
+      (this.state === 'connecting' ||
+        this.state === 'reconnecting' ||
+        this.state === 'listening' ||
+        this.state === 'speaking')
+    ) {
       return;
     }
 
     const noiseSnr: FieldNoiseSnr = options.fieldNoiseSnr || 'off';
     const fieldNoiseActive = noiseSnr !== 'off';
+    this.lastConnectOptions = { fieldNoiseSnr: noiseSnr };
+    this.manualDisconnect = false;
 
-    this.setState('connecting');
-    this.inputSamplesSent = 0;
-    this.outputSamplesReceived = 0;
+    if (!isReconnect) {
+      this.reconnectAttempts = 0;
+      this.inputSamplesSent = 0;
+      this.outputSamplesReceived = 0;
+      this.callbacks.onStatusNotice?.(null);
+    }
+
+    this.setState(isReconnect ? 'reconnecting' : 'connecting');
     this.lastSpeechFrameTs = null;
     this.awaitingFirstAudioByte = false;
 
@@ -160,6 +178,16 @@ export class GeminiLiveClient {
         config: buildBaseLiveConfig(),
         callbacks: {
           onopen: () => {
+            if (isReconnect) {
+              this.callbacks.onStatusNotice?.(
+                'Reconnected automatically after WebSocket 1011 — call resumed.'
+              );
+              this.postAudit(
+                'VOICE_INPUT',
+                'LIVE RECONNECT SUCCEEDED: Fresh ephemeral token connected; audio call resumed.',
+                { attempt: this.reconnectAttempts }
+              );
+            }
             this.setState('listening');
           },
           onmessage: (msg: LiveServerMessage) => {
@@ -167,16 +195,57 @@ export class GeminiLiveClient {
           },
           onerror: (err: ErrorEvent) => {
             const msg = err?.message || 'Gemini Live WebSocket error';
+            this.postAudit('VOICE_INPUT', `LIVE WS ERROR: ${msg}`, { error: msg });
             this.setState('error');
             this.callbacks.onError?.(msg);
           },
           onclose: (event: CloseEvent) => {
-            if (this.state !== 'idle') {
-              if (event.code !== 1000 && event.reason) {
-                this.callbacks.onError?.(`Live session closed (${event.code}): ${event.reason}`);
-              }
+            const code = event?.code ?? 0;
+            const reason = event?.reason || 'No reason provided';
+
+            // Log every close code and reason to the audit log
+            this.postAudit(
+              'VOICE_INPUT',
+              `LIVE WS CLOSED: code=${code} reason="${reason}" (manual=${this.manualDisconnect})`,
+              { code, reason, manual: this.manualDisconnect }
+            );
+
+            if (this.manualDisconnect) {
               this.cleanupAudio();
               this.session = null;
+              this.setState('idle');
+              return;
+            }
+
+            // One visible automatic reconnect for 1011 Internal Error
+            if (code === 1011 && this.reconnectAttempts < 1) {
+              this.reconnectAttempts += 1;
+              const notice = `Live WebSocket closed with 1011 ("${reason}") — auto-reconnecting (attempt 1/1)...`;
+              this.callbacks.onStatusNotice?.(notice);
+              this.postAudit('VOICE_INPUT', `LIVE AUTO-RECONNECT (1/1): ${notice}`, {
+                code,
+                reason,
+                attempt: 1,
+              });
+              this.cleanupAudio();
+              this.session = null;
+              this.setState('reconnecting');
+              setTimeout(() => {
+                if (!this.manualDisconnect) {
+                  void this.connect(this.lastConnectOptions, true).catch(() => {});
+                }
+              }, 350);
+              return;
+            }
+
+            this.cleanupAudio();
+            this.session = null;
+            if (code !== 1000) {
+              const closeMsg = `Live session closed (code ${code}): ${reason}`;
+              this.setState('error');
+              this.callbacks.onError?.(closeMsg);
+            } else {
+              this.callbacks.onStatusNotice?.(`Call ended cleanly (code 1000).`);
               this.setState('idle');
             }
           },
@@ -510,6 +579,7 @@ export class GeminiLiveClient {
   }
 
   public disconnect() {
+    this.manualDisconnect = true;
     const sess = this.session;
     this.session = null;
     this.setState('idle');

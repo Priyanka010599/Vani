@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
-import { DEFAULT_LIVE_MODEL, buildBaseLiveConfig } from '@/lib/liveConfig';
+import { DEFAULT_LIVE_MODEL } from '@/lib/liveConfig';
 import { addAuditLog } from '@/lib/mockDb';
 
 export async function POST() {
@@ -34,7 +34,6 @@ export async function POST() {
         expireTime,
         liveConnectConstraints: {
           model,
-          config: buildBaseLiveConfig(),
         },
       },
     });

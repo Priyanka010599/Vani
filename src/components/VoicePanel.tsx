@@ -74,6 +74,7 @@ export default function VoicePanel({
 }: VoicePanelProps) {
   const [liveState, setLiveState] = useState<LiveConnectionState>('idle');
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [interruptCount, setInterruptCount] = useState(0);
   const [lastFlushMs, setLastFlushMs] = useState<number | null>(null);
   const [fieldNoiseSnr, setFieldNoiseSnr] = useState<FieldNoiseSnr>('off');
@@ -84,6 +85,7 @@ export default function VoicePanel({
 
   const isLiveActive =
     liveState === 'connecting' ||
+    liveState === 'reconnecting' ||
     liveState === 'listening' ||
     liveState === 'speaking' ||
     liveState === 'interrupted';
@@ -97,6 +99,7 @@ export default function VoicePanel({
 
   const handleStartLiveCall = async () => {
     setLiveError(null);
+    setLiveNotice(null);
     liveRawTranscriptRef.current = '';
     liveReplyRef.current = '';
     onCallStarted?.();
@@ -150,6 +153,9 @@ export default function VoicePanel({
       },
       onAudioUsageUpdate: (usage) => {
         onLiveAudioUsage?.(usage);
+      },
+      onStatusNotice: (notice) => {
+        setLiveNotice(notice);
       },
       onError: (msg) => {
         setLiveError(msg);
@@ -220,6 +226,8 @@ export default function VoicePanel({
     switch (liveState) {
       case 'connecting':
         return { label: 'CONNECTING LIVE...', cls: 'bg-amber-950 text-amber-300 border-amber-600/80' };
+      case 'reconnecting':
+        return { label: 'RECONNECTING (1011)...', cls: 'bg-amber-950 text-amber-300 border-amber-400 animate-pulse' };
       case 'listening':
         return { label: 'LIVE • LISTENING (16kHz PCM)', cls: 'bg-emerald-950 text-emerald-300 border-emerald-500/80' };
       case 'speaking':
@@ -266,6 +274,18 @@ export default function VoicePanel({
           )}
         </div>
       </div>
+
+      {/* Live Status / Reconnect Notice Banner */}
+      {liveNotice && !liveError && (
+        <div className="bg-amber-950/50 border border-amber-500/70 rounded-lg px-3 py-2 text-[11px] font-mono text-amber-200 flex items-center gap-2">
+          <RefreshCw
+            className={`w-3.5 h-3.5 text-amber-400 shrink-0 ${
+              liveState === 'reconnecting' ? 'animate-spin' : ''
+            }`}
+          />
+          <span>{liveNotice}</span>
+        </div>
+      )}
 
       {/* Live Error Banner */}
       {liveError && (
