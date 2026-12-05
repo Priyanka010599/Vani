@@ -63,7 +63,7 @@ export default function AuditLog({ logs }: AuditLogProps) {
         <div className="flex items-center gap-2">
           <span className="hidden sm:flex items-center gap-1 text-[10px] font-mono text-emerald-400">
             <ShieldCheck className="w-3.5 h-3.5" />
-            Zero-Trust Chain
+            PII-Masked Log
           </span>
           <button
             onClick={copyLogs}

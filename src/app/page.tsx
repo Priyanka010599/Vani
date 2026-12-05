@@ -11,8 +11,15 @@ import AuditLog from '@/components/AuditLog';
 import ToolTraceDrawer, { type ToolCallItem } from '@/components/ToolTraceDrawer';
 import GoldenHourPanel from '@/components/GoldenHourPanel';
 import type { LanguageKey } from '@/lib/languages';
+import { LANGUAGES } from '@/lib/languages';
 import type { Hospital, Ambulance, Incident, AuditLogEntry } from '@/lib/mockDb';
 import type { TriageResult, OrchestrationResult } from '@/lib/gemini';
+import type { LiveToolCallRecord } from '@/lib/liveClient';
+import {
+  computeCallCost,
+  MANUAL_108_BASELINE_SECONDS,
+  MANUAL_108_BASELINE_NOTE,
+} from '@/lib/economics';
 
 // SSR-safe dynamic import for Leaflet Map
 const MapComponent = dynamic(() => import('@/components/MapComponent'), {
@@ -40,6 +47,7 @@ export default function AegisVoiceDashboard() {
   const [triage, setTriage] = useState<TriageResult | null>(null);
   const [recommendedHospital, setRecommendedHospital] = useState<Hospital | null>(null);
   const [selectedAmbulance, setSelectedAmbulance] = useState<Ambulance | null>(null);
+  const [proposalReason, setProposalReason] = useState<string | null>(null);
 
   // Dispatch & Chaos State
   const [isDispatched, setIsDispatched] = useState<boolean>(false);
@@ -57,6 +65,19 @@ export default function AegisVoiceDashboard() {
   const [toolCalls, setToolCalls] = useState<ToolCallItem[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState<LanguageKey>('hinglish');
 
+  // Per-call operational metrics & derived unit economics
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
+  const [startToTriageSec, setStartToTriageSec] = useState<number | null>(null);
+  const [startToDispatchSec, setStartToDispatchSec] = useState<number | null>(null);
+  const [turnsCount, setTurnsCount] = useState<number>(0);
+  const [interruptsHandled, setInterruptsHandled] = useState<number>(0);
+  const [audioUsage, setAudioUsage] = useState<{ inputSeconds: number; outputSeconds: number }>({
+    inputSeconds: 0,
+    outputSeconds: 0,
+  });
+
+  const callCost = computeCallCost(audioUsage);
+
   // Fetch initial system state
   const fetchState = useCallback(async () => {
     try {
@@ -72,8 +93,24 @@ export default function AegisVoiceDashboard() {
   }, []);
 
   useEffect(() => {
-    fetchState();
-  }, [fetchState]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/state', { cache: 'no-store' });
+        const data = await res.json();
+        if (cancelled) return;
+        setIncident(data.incident);
+        setHospitals(data.hospitals);
+        setAmbulances(data.ambulances);
+        setAuditLogs(data.auditLogs);
+      } catch (err) {
+        console.error('Failed to fetch initial state:', err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Handle Call Intake / Audio Triage Response
   const handleAudioTriageResult = (data: {
@@ -94,6 +131,10 @@ export default function AegisVoiceDashboard() {
     const orch = data.orchestration as OrchestrationResult;
     if (orch) {
       setTriage(orch.triage);
+      setTurnsCount((c) => c + 1);
+      if (callStartedAt !== null && startToTriageSec === null) {
+        setStartToTriageSec(Number(((Date.now() - callStartedAt) / 1000).toFixed(1)));
+      }
       if (orch.voiceReply) {
         setLastVoiceReply(orch.voiceReply);
       }
@@ -112,6 +153,42 @@ export default function AegisVoiceDashboard() {
     }
 
     // Refresh state and audit logs
+    fetchState();
+  };
+
+  // Handle real tool calls initiated by Gemini Live API
+  const handleLiveToolCall = (record: LiveToolCallRecord) => {
+    setModelMode('GEMINI_LIVE');
+    setToolCalls((prev) => [
+      ...prev,
+      {
+        tool: record.tool,
+        input: record.input,
+        output: record.output,
+        durationMs: record.durationMs,
+      },
+    ]);
+
+    const output = record.output as Record<string, unknown> | undefined;
+    if (!output || output.error) return;
+
+    if (record.tool === 'suggest_triage' && output.triage) {
+      setTriage(output.triage as TriageResult);
+      if (callStartedAt !== null && startToTriageSec === null) {
+        setStartToTriageSec(Number(((Date.now() - callStartedAt) / 1000).toFixed(1)));
+      }
+    } else if (record.tool === 'propose_dispatch') {
+      if (output.hospital) {
+        setRecommendedHospital(output.hospital as Hospital);
+      }
+      if (output.ambulance) {
+        setSelectedAmbulance(output.ambulance as Ambulance);
+      }
+      if (typeof output.reason === 'string') {
+        setProposalReason(output.reason);
+      }
+    }
+
     fetchState();
   };
 
@@ -135,6 +212,9 @@ export default function AegisVoiceDashboard() {
       const json = await res.json();
       if (json.success) {
         setIsDispatched(true);
+        if (callStartedAt !== null && startToDispatchSec === null) {
+          setStartToDispatchSec(Number(((Date.now() - callStartedAt) / 1000).toFixed(1)));
+        }
         setToolCalls((prev) => [
           ...prev,
           {
@@ -208,6 +288,7 @@ export default function AegisVoiceDashboard() {
         setTriage(null);
         setRecommendedHospital(null);
         setSelectedAmbulance(null);
+        setProposalReason(null);
         setIsDispatched(false);
         setIsSurged(false);
         setRerouteReason(null);
@@ -218,6 +299,12 @@ export default function AegisVoiceDashboard() {
         setLastVoiceReply(null);
         setModelMode(null);
         setToolCalls([]);
+        setCallStartedAt(null);
+        setStartToTriageSec(null);
+        setStartToDispatchSec(null);
+        setTurnsCount(0);
+        setInterruptsHandled(0);
+        setAudioUsage({ inputSeconds: 0, outputSeconds: 0 });
         fetchState();
       }
     } catch (err) {
@@ -245,7 +332,7 @@ export default function AegisVoiceDashboard() {
               </span>
             </div>
             <p className="text-[11px] text-slate-400 font-mono">
-              Autonomous Voice Emergency Orchestrator &bull; Multilingual Hinglish &bull; Zero-Trust PII
+              Real-Time 108 Voice Dispatch &bull; Gemini Live API &bull; Masked Logs &amp; ER Handoff
             </p>
           </div>
         </div>
@@ -254,10 +341,10 @@ export default function AegisVoiceDashboard() {
         <div className="flex items-center gap-2.5 flex-wrap">
           <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg text-xs font-mono">
             <Activity className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-            <span className="text-slate-300 font-bold">gemini-2.5-flash</span>
+            <span className="text-slate-300 font-bold">Gemini Live Audio</span>
             <span className="text-slate-600">|</span>
             <span className="text-emerald-400 flex items-center gap-1">
-              <Shield className="w-3 h-3" /> PII Guard Active
+              <Shield className="w-3 h-3" /> Transcript PII Masking
             </span>
           </div>
 
@@ -273,34 +360,63 @@ export default function AegisVoiceDashboard() {
         </div>
       </header>
 
-      {/* Measurable Outcome & Unit Economics Telemetry Bar */}
+      {/* Measurable Operational Metrics & Derived Unit Economics Bar */}
       <section className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 bg-slate-900/70 border border-slate-800/90 rounded-xl px-4 py-2.5 text-xs font-mono">
-        <div className="flex flex-col">
+        <div
+          className="flex flex-col"
+          title="Measured end-of-user-speech to first Gemini Live audio byte"
+        >
           <span className="text-[10px] text-slate-400 uppercase">Response Latency</span>
           <span className="text-emerald-400 font-bold">
-            {lastLatencyMs !== null ? `${lastLatencyMs} ms` : 'Sub-Second Ready'}
+            {lastLatencyMs !== null ? `${lastLatencyMs} ms` : '— (awaiting call)'}
             {modelMode === 'GEMINI_LIVE' && (
-              <span className="ml-1.5 text-[9px] bg-emerald-950 text-emerald-300 px-1 py-0.2 rounded border border-emerald-700/70">
+              <span className="ml-1.5 text-[9px] bg-emerald-950 text-emerald-300 px-1 py-0.5 rounded border border-emerald-700/70">
                 LIVE
               </span>
             )}
           </span>
         </div>
-        <div className="flex flex-col">
-          <span className="text-[10px] text-slate-400 uppercase">Time Saved / Call</span>
-          <span className="text-cyan-300 font-bold">~4.5 mins (vs Manual CAD)</span>
+
+        <div className="flex flex-col" title={MANUAL_108_BASELINE_NOTE}>
+          <span className="text-[10px] text-slate-400 uppercase">Start → Triage / Dispatch</span>
+          <span className="text-cyan-300 font-bold">
+            {startToTriageSec !== null ? `${startToTriageSec}s` : '—'} /{' '}
+            {startToDispatchSec !== null ? `${startToDispatchSec}s` : '—'}
+          </span>
+          <span className="text-[9px] text-slate-500">
+            {startToDispatchSec !== null
+              ? `Saved ~${Math.max(0, Math.round(MANUAL_108_BASELINE_SECONDS - startToDispatchSec))}s vs 210s baseline (assumption)`
+              : '108 baseline: 210s (assumption)'}
+          </span>
         </div>
-        <div className="flex flex-col">
-          <span className="text-[10px] text-slate-400 uppercase">Unit Economics</span>
-          <span className="text-amber-300 font-bold">~₹0.95 / Dispatch Call</span>
+
+        <div className="flex flex-col cursor-help" title={callCost.tooltip}>
+          <span className="text-[10px] text-slate-400 uppercase">Derived Cost / Call</span>
+          <span className="text-amber-300 font-bold">
+            {callCost.totalUsd > 0
+              ? `₹${callCost.totalInr.toFixed(2)} ($${callCost.totalUsd.toFixed(4)})`
+              : '₹0.00 (hover formula)'}
+          </span>
+          <span className="text-[9px] text-slate-500">
+            In {(audioUsage.inputSeconds / 60).toFixed(2)}m · Out {(audioUsage.outputSeconds / 60).toFixed(2)}m
+          </span>
         </div>
+
         <div className="flex flex-col">
-          <span className="text-[10px] text-slate-400 uppercase">Vernacular Reach</span>
-          <span className="text-purple-300 font-bold">8 Indic Languages + EN</span>
+          <span className="text-[10px] text-slate-400 uppercase">Turns · Interruptions</span>
+          <span className="text-purple-300 font-bold">
+            {turnsCount} turn{turnsCount === 1 ? '' : 's'} · {interruptsHandled} barge-in
+            {interruptsHandled === 1 ? '' : 's'}
+          </span>
         </div>
+
         <div className="flex flex-col">
-          <span className="text-[10px] text-slate-400 uppercase">Action Loop</span>
-          <span className="text-slate-200 font-bold">Voice → Gemini → DB Lock</span>
+          <span className="text-[10px] text-slate-400 uppercase">Active Language</span>
+          <span className="text-slate-200 font-bold">
+            {modelMode === 'GEMINI_LIVE'
+              ? 'Auto-detected (Live)'
+              : LANGUAGES[selectedLanguage]?.nativeTag || 'Hinglish'}
+          </span>
         </div>
       </section>
 
@@ -311,6 +427,36 @@ export default function AegisVoiceDashboard() {
           {/* Voice & Call Intake with PII Side-by-Side */}
           <VoicePanel
             onAudioTriageResult={handleAudioTriageResult}
+            onLiveTranscriptUpdate={(raw, masked) => {
+              setRawTranscript(raw);
+              setMaskedPayload(masked);
+            }}
+            onLiveReplyUpdate={(reply) => {
+              setLastVoiceReply(reply);
+              setModelMode('GEMINI_LIVE');
+            }}
+            onLiveLatencyUpdate={(ms) => {
+              setLastLatencyMs(ms);
+            }}
+            onLiveInterrupt={() => {
+              setInterruptsHandled((c) => c + 1);
+            }}
+            onLiveTurnComplete={() => {
+              setTurnsCount((c) => c + 1);
+            }}
+            onLiveAudioUsage={(usage) => {
+              setAudioUsage(usage);
+            }}
+            onCallStarted={() => {
+              setCallStartedAt(Date.now());
+              setStartToTriageSec(null);
+              setStartToDispatchSec(null);
+              setTurnsCount(0);
+              setInterruptsHandled(0);
+              setAudioUsage({ inputSeconds: 0, outputSeconds: 0 });
+            }}
+            onLiveToolCall={handleLiveToolCall}
+            onAuditRefresh={fetchState}
             isLoading={isLoading}
             setIsLoading={setIsLoading}
             rawTranscript={rawTranscript}
@@ -332,6 +478,7 @@ export default function AegisVoiceDashboard() {
             triage={triage}
             recommendedHospital={recommendedHospital}
             selectedAmbulance={selectedAmbulance}
+            proposalReason={proposalReason}
             isDispatched={isDispatched}
             onApproveDispatch={handleApproveDispatch}
             isLoading={isLoading}

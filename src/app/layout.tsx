@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Vani | Voice-Driven Agentic Emergency Dispatch',
+  title: 'Vani | Real-Time Vernacular Voice Emergency Dispatch',
   description:
-    'Vani — AI-Powered Multilingual Emergency Dispatch Dashboard with Gemini 2.5 Flash, Zero-Trust PII Masking, and Chaos Surge Rerouting.',
+    'Vani — Real-time multilingual emergency dispatch voice agent powered by Gemini Live API, deterministic hospital routing, and transcript PII redaction.',
 };
 
 export default function RootLayout({

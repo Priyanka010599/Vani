@@ -55,19 +55,19 @@ export default function GoldenHourPanel({
           'Reserve Trauma Bay 1 & Alert On-Call Surgeon',
           'Cross-match 2 units O-Negative Packed RBC',
           'Stage Rapid Infuser, C-Collar & 12-Lead ECG',
-          'Zero Caller PII Attached (DPDP / FHIR R4 Ready)',
+          'Caller PII Masked in Handoff (FHIR R4 mapping planned)',
         ]
       : facility === 'ICU'
       ? [
           'Reserve Cardiac ICU Bed & Defibrillator / Crash Cart',
           'Stage Airway Intubation Kit & Mechanical Ventilator',
           'Alert Interventional Cardiology / Intensivist Team',
-          'Zero Caller PII Attached (DPDP / FHIR R4 Ready)',
+          'Caller PII Masked in Handoff (FHIR R4 mapping planned)',
         ]
       : [
           'Prepare Urgent Care Assessment Bay',
           'Stage Vitals Monitor & IV Access Kit',
-          'Zero Caller PII Attached (DPDP / FHIR R4 Ready)',
+          'Caller PII Masked in Handoff (FHIR R4 mapping planned)',
         ];
 
   const incLat = incident?.location[0] ?? 12.975;
@@ -199,7 +199,7 @@ export default function GoldenHourPanel({
                 2. ER Pre-Arrival SBAR Brief
               </span>
               <span className="text-[9px] font-mono bg-blue-950 text-blue-300 border border-blue-700/70 px-1.5 py-0.5 rounded flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" /> FHIR R4 • Zero PII
+                <ShieldCheck className="w-3 h-3" /> FHIR R4 mapping (planned)
               </span>
             </div>
 

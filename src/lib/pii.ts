@@ -69,16 +69,6 @@ export function maskPII(text: string): PIIMaskResult {
     }
   }
 
-  // Also explicit check for known demo caller name if present
-  if (masked.toLowerCase().includes('rajesh') && !masked.includes('[NAME_REDACTED]')) {
-    redactions.push({
-      type: 'NAME',
-      original: 'Rajesh',
-      replacement: '[NAME_REDACTED]',
-    });
-    masked = masked.replace(/Rajesh/gi, '[NAME_REDACTED]');
-  }
-
   return {
     raw: text,
     masked,

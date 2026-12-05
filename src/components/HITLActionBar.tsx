@@ -10,6 +10,7 @@ interface HITLActionBarProps {
   triage: TriageResult | null;
   recommendedHospital: Hospital | null;
   selectedAmbulance: Ambulance | null;
+  proposalReason?: string | null;
   isDispatched: boolean;
   onApproveDispatch: (approvedSeverity: 'CRITICAL' | 'HIGH' | 'MODERATE') => void;
   isLoading: boolean;
@@ -19,20 +20,15 @@ export default function HITLActionBar({
   triage,
   recommendedHospital,
   selectedAmbulance,
+  proposalReason,
   isDispatched,
   onApproveDispatch,
   isLoading,
 }: HITLActionBarProps) {
-  const [overrideSeverity, setOverrideSeverity] = useState<'CRITICAL' | 'HIGH' | 'MODERATE'>(
-    triage?.severity || 'CRITICAL'
+  const [manualOverride, setManualOverride] = useState<'CRITICAL' | 'HIGH' | 'MODERATE' | null>(
+    null
   );
-
-  // Sync state if triage changes
-  React.useEffect(() => {
-    if (triage?.severity) {
-      setOverrideSeverity(triage.severity);
-    }
-  }, [triage]);
+  const overrideSeverity = manualOverride ?? triage?.severity ?? 'CRITICAL';
 
   const handleApprove = () => {
     // Launch celebratory confetti burst for dispatch milestone
@@ -108,6 +104,12 @@ export default function HITLActionBar({
             &ldquo;{triage.confidence_note}&rdquo;
           </p>
 
+          {proposalReason && (
+            <p className="text-xs text-cyan-200 font-mono bg-cyan-950/40 border border-cyan-800/60 rounded px-2.5 py-1.5">
+              <strong className="text-cyan-400">Gemini Proposal:</strong> {proposalReason}
+            </p>
+          )}
+
           {/* Assigned Unit & Hospital Specs */}
           {recommendedHospital && (
             <div className="flex items-center gap-3 text-xs font-mono text-slate-300 mt-1 flex-wrap">
@@ -133,7 +135,7 @@ export default function HITLActionBar({
                 <select
                   value={overrideSeverity}
                   onChange={(e) =>
-                    setOverrideSeverity(e.target.value as 'CRITICAL' | 'HIGH' | 'MODERATE')
+                    setManualOverride(e.target.value as 'CRITICAL' | 'HIGH' | 'MODERATE')
                   }
                   disabled={isLoading}
                   className="bg-slate-950 border border-slate-700 text-slate-200 text-xs font-mono rounded px-2.5 py-2 focus:ring-1 focus:ring-cyan-500 focus:outline-none"

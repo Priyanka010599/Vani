@@ -7,6 +7,7 @@ export interface ToolCallItem {
   tool: string;
   input: unknown;
   output: unknown;
+  durationMs?: number;
 }
 
 interface ToolTraceDrawerProps {
@@ -44,7 +45,7 @@ export default function ToolTraceDrawer({
             </span>
           )}
           <span className="text-[10px] text-slate-400 hidden sm:inline">
-            ({modelMode === 'GEMINI_LIVE' ? 'gemini-2.5-flash Live' : 'Deterministic Engine'})
+            ({modelMode === 'GEMINI_LIVE' ? 'Gemini Live API' : 'Offline Scripted Demo'})
           </span>
         </div>
 
@@ -67,10 +68,17 @@ export default function ToolTraceDrawer({
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                   {tc.tool}()
                 </span>
-                <span className="text-[9px] text-slate-400 uppercase">Step {idx + 1}</span>
+                <div className="flex items-center gap-1.5">
+                  {typeof tc.durationMs === 'number' && (
+                    <span className="text-[9px] bg-emerald-950 text-emerald-300 border border-emerald-800 px-1.5 py-0.5 rounded">
+                      {tc.durationMs} ms
+                    </span>
+                  )}
+                  <span className="text-[9px] text-slate-400 uppercase">Step {idx + 1}</span>
+                </div>
               </div>
-              <pre className="text-[10px] font-mono text-slate-300 bg-slate-950 p-2 rounded border border-slate-800/80 overflow-x-auto max-h-36">
-                {JSON.stringify(tc.output, null, 2)}
+              <pre className="text-[10px] font-mono text-slate-300 bg-slate-950 p-2 rounded border border-slate-800/80 overflow-x-auto max-h-40">
+                {JSON.stringify({ input: tc.input, output: tc.output }, null, 2)}
               </pre>
             </div>
           ))}
