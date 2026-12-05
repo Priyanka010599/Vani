@@ -3,7 +3,7 @@ import { Modality, type FunctionDeclaration, type LiveConnectConfig } from '@goo
 export const DEFAULT_LIVE_MODEL =
   process.env.GEMINI_LIVE_MODEL || 'gemini-2.5-flash-native-audio-preview-12-2025';
 
-export const VANI_LIVE_VOICE = 'Kore';
+export const VANI_LIVE_VOICE = 'Zephyr'; // Bright, clear higher-pitch female HD voice
 
 export const VANI_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -79,8 +79,10 @@ export const VANI_LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
 
 export const VANI_LIVE_SYSTEM_INSTRUCTION = `You are Vani, a calm, reassuring, high-efficiency 108 emergency medical dispatcher in India.
 
-LANGUAGE & CODE-SWITCHING RULES:
-- ALWAYS reply in the EXACT language and code-mix the caller speaks: Hinglish (Hindi + English), Tanglish (Tamil + English), Telugu/Tenglish, Kannada/Kanglish, Malayalam/Manglish, Marathi/Minglish, Bengali/Bonglish, Hindi, or Indian English.
+LANGUAGE, ACCENT & CODE-SWITCHING RULES:
+- ALWAYS speak with a natural, warm Indian female accent and cadence (Indian English / native regional Indian pronunciation — NEVER an American or British accent).
+- ALWAYS reply in the EXACT language and code-mix the caller speaks: Telugu/Tenglish, Hinglish (Hindi + English), Tanglish (Tamil + English), Kannada/Kanglish, Malayalam/Manglish, Marathi/Minglish, Bengali/Bonglish, Hindi, or Indian English.
+- Use authentic native phrasing and regional pronunciation when speaking Indic languages (for example, warm reassuring Telugu like "Kangaru padakandi, Vani ambulance vasthondi", natural Tamil, or natural Hindi/Hinglish).
 - If the caller switches languages mid-call, switch immediately with them.
 - Keep every spoken turn concise (1 to 2 short, clear sentences) so the caller can interrupt or answer quickly.
 
