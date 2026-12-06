@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   PhoneCall,
   PhoneOff,
@@ -78,9 +78,14 @@ export default function VoicePanel({
   const [interruptCount, setInterruptCount] = useState(0);
   const [lastFlushMs, setLastFlushMs] = useState<number | null>(null);
   const [fieldNoiseSnr, setFieldNoiseSnr] = useState<FieldNoiseSnr>('off');
+  const [isTurnOpen, setIsTurnOpen] = useState(false);
+  const [totalRedactedCount, setTotalRedactedCount] = useState(0);
 
   const liveClientRef = useRef<GeminiLiveClient | null>(null);
-  const liveRawTranscriptRef = useRef<string>('');
+  const finalizedRawRef = useRef<string>('');
+  const finalizedMaskedRef = useRef<string>('');
+  const openTurnRawRef = useRef<string>('');
+  const turnIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveReplyRef = useRef<string>('');
 
   const isLiveActive =
@@ -90,18 +95,70 @@ export default function VoicePanel({
     liveState === 'speaking' ||
     liveState === 'interrupted';
 
+  const clearTurnTimer = useCallback(() => {
+    if (turnIdleTimerRef.current) {
+      clearTimeout(turnIdleTimerRef.current);
+      turnIdleTimerRef.current = null;
+    }
+  }, []);
+
+  // Flush the buffered caller turn: mask whole turn once, update masked pane, write 1 audit entry
+  const flushOpenInputTurn = useCallback(() => {
+    clearTurnTimer();
+    const buffered = openTurnRawRef.current.trim();
+    if (!buffered) {
+      setIsTurnOpen(false);
+      return;
+    }
+
+    openTurnRawRef.current = '';
+    setIsTurnOpen(false);
+
+    const maskedResult = maskPII(buffered);
+    finalizedRawRef.current = finalizedRawRef.current
+      ? `${finalizedRawRef.current}\n${buffered}`
+      : buffered;
+    finalizedMaskedRef.current = finalizedMaskedRef.current
+      ? `${finalizedMaskedRef.current}\n${maskedResult.masked}`
+      : maskedResult.masked;
+
+    setTotalRedactedCount((prev) => prev + maskedResult.redactedCount);
+    onLiveTranscriptUpdate?.(finalizedRawRef.current, finalizedMaskedRef.current);
+
+    fetch('/api/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: maskedResult.redactedCount > 0 ? 'PII_MASK' : 'VOICE_INPUT',
+        message:
+          maskedResult.redactedCount > 0
+            ? `Caller turn (${maskedResult.redactedCount} PII item(s) redacted): "${maskedResult.masked}"`
+            : `Caller turn (no PII detected): "${maskedResult.masked}"`,
+        details: { redactedCount: maskedResult.redactedCount },
+      }),
+    })
+      .then(() => onAuditRefresh?.())
+      .catch(() => {});
+  }, [clearTurnTimer, onAuditRefresh, onLiveTranscriptUpdate]);
+
   useEffect(() => {
     return () => {
+      clearTurnTimer();
       liveClientRef.current?.disconnect();
       liveClientRef.current = null;
     };
-  }, []);
+  }, [clearTurnTimer]);
 
   const handleStartLiveCall = async () => {
     setLiveError(null);
     setLiveNotice(null);
-    liveRawTranscriptRef.current = '';
+    clearTurnTimer();
+    finalizedRawRef.current = '';
+    finalizedMaskedRef.current = '';
+    openTurnRawRef.current = '';
     liveReplyRef.current = '';
+    setIsTurnOpen(false);
+    setTotalRedactedCount(0);
     onCallStarted?.();
 
     const client = new GeminiLiveClient({
@@ -109,42 +166,40 @@ export default function VoicePanel({
         setLiveState(next);
       },
       onInputTranscription: (chunk, isFinal) => {
-        const nextRaw = `${liveRawTranscriptRef.current} ${chunk}`.trim();
-        const maskedResult = maskPII(nextRaw);
-        if (isFinal) {
-          liveRawTranscriptRef.current = nextRaw;
-          const chunkMasked = maskPII(chunk);
-          fetch('/api/audit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              category: chunkMasked.redactedCount > 0 ? 'PII_MASK' : 'VOICE_INPUT',
-              message:
-                chunkMasked.redactedCount > 0
-                  ? `Masked caller transcript (${chunkMasked.redactedCount} PII item(s) redacted): "${chunkMasked.masked}"`
-                  : `Caller transcript: "${chunkMasked.masked}"`,
-              details: { redactedCount: chunkMasked.redactedCount },
-            }),
-          })
-            .then(() => onAuditRefresh?.())
-            .catch(() => {});
-        }
-        onLiveTranscriptUpdate?.(nextRaw, maskedResult.masked);
+        if (!isFinal || !chunk) return;
+        // Concatenate sub-word fragments exactly as received (no added spaces)
+        openTurnRawRef.current += chunk;
+        setIsTurnOpen(true);
+
+        // Raw pane shows client-side live fragments; masked pane stays on finalized masked turns only
+        const liveRawDisplay = finalizedRawRef.current
+          ? `${finalizedRawRef.current}\n${openTurnRawRef.current}`
+          : openTurnRawRef.current;
+        onLiveTranscriptUpdate?.(liveRawDisplay, finalizedMaskedRef.current);
+
+        // Flush automatically after 1.5s of no new fragments
+        clearTurnTimer();
+        turnIdleTimerRef.current = setTimeout(() => {
+          flushOpenInputTurn();
+        }, 1500);
       },
       onOutputTranscription: (chunk) => {
-        liveReplyRef.current = `${liveReplyRef.current} ${chunk}`.trim();
+        // Concatenate output fragments exactly as received (preserves Indic script words)
+        liveReplyRef.current += chunk;
         onLiveReplyUpdate?.(liveReplyRef.current);
       },
       onLatencyMeasured: (ms) => {
         onLiveLatencyUpdate?.(ms);
       },
       onInterrupted: (flushMs) => {
+        flushOpenInputTurn();
         setInterruptCount((c) => c + 1);
         setLastFlushMs(flushMs);
         liveReplyRef.current = '';
         onLiveInterrupt?.(flushMs);
       },
       onTurnComplete: () => {
+        flushOpenInputTurn();
         liveReplyRef.current = '';
         onLiveTurnComplete?.();
       },
@@ -180,6 +235,7 @@ export default function VoicePanel({
   };
 
   const handleEndLiveCall = () => {
+    flushOpenInputTurn();
     liveClientRef.current?.disconnect();
     liveClientRef.current = null;
     setLiveState('idle');
@@ -193,6 +249,7 @@ export default function VoicePanel({
     onLanguageChange(langKey);
     setLiveError(null);
     setIsLoading(true);
+    setIsTurnOpen(false);
     onCallStarted?.();
     const sc = LANGUAGES[langKey];
 
@@ -210,6 +267,11 @@ export default function VoicePanel({
       const data = await res.json();
       const clientLatency = Math.round(performance.now() - t0);
       if (data.success) {
+        const count =
+          typeof data.piiResult?.redactedCount === 'number'
+            ? data.piiResult.redactedCount
+            : maskPII(data.rawTranscript || '').redactedCount;
+        setTotalRedactedCount(count);
         onAudioTriageResult({ ...data, latencyMs: data.latencyMs ?? clientLatency });
       } else {
         setLiveError(data.error || 'Offline demo request failed.');
@@ -242,6 +304,7 @@ export default function VoicePanel({
   };
 
   const badge = statusBadge();
+  const effectiveRedactedCount = rawTranscript ? totalRedactedCount : 0;
 
   return (
     <div className="flex flex-col gap-3.5 bg-slate-900/80 border border-slate-800 rounded-xl p-4 shadow-xl">
@@ -453,7 +516,7 @@ export default function VoicePanel({
               <span>Raw Input Transcription</span>
               <span className="text-amber-400 font-bold">Client-Only</span>
             </div>
-            <p className="text-xs font-mono text-slate-300 leading-relaxed min-h-[50px]">
+            <p className="text-xs font-mono text-slate-300 leading-relaxed min-h-[50px] whitespace-pre-wrap">
               {rawTranscript || (
                 <span className="text-slate-600 italic">
                   Click &ldquo;Start Live Call&rdquo; to speak directly to Gemini Live API, or run the offline scripted demo.
@@ -465,35 +528,61 @@ export default function VoicePanel({
           <div className="bg-slate-950/90 border border-cyan-900/60 rounded-lg p-3 flex flex-col justify-between">
             <div className="text-[10px] font-mono uppercase text-cyan-400 mb-1 flex items-center justify-between">
               <span>Masked Transcript (Audit &amp; SBAR)</span>
-              <span className="bg-emerald-950 text-emerald-300 px-1.5 py-0.5 rounded text-[9px]">
-                PII Redacted
-              </span>
+              {effectiveRedactedCount > 0 ? (
+                <span className="bg-emerald-950 text-emerald-300 px-1.5 py-0.5 rounded text-[9px]">
+                  PII REDACTED ({effectiveRedactedCount})
+                </span>
+              ) : (
+                <span className="bg-slate-900 text-slate-400 px-1.5 py-0.5 rounded text-[9px]">
+                  No PII detected
+                </span>
+              )}
             </div>
-            <div className="text-xs font-mono text-slate-200 leading-relaxed min-h-[50px]">
-              {maskedPayload ? (
-                maskedPayload.split(/(\[NAME_REDACTED\]|\[PHONE_REDACTED\])/g).map((part, idx) => {
-                  if (part === '[NAME_REDACTED]') {
-                    return (
-                      <span
-                        key={idx}
-                        className="bg-amber-950/80 text-amber-300 border border-amber-500/60 px-1 py-0.5 rounded font-bold mx-0.5"
-                      >
-                        [NAME_REDACTED]
-                      </span>
-                    );
-                  }
-                  if (part === '[PHONE_REDACTED]') {
-                    return (
-                      <span
-                        key={idx}
-                        className="bg-rose-950/80 text-rose-300 border border-rose-500/60 px-1 py-0.5 rounded font-bold mx-0.5"
-                      >
-                        [PHONE_REDACTED]
-                      </span>
-                    );
-                  }
-                  return <span key={idx}>{part}</span>;
-                })
+            <div className="text-xs font-mono text-slate-200 leading-relaxed min-h-[50px] whitespace-pre-wrap">
+              {maskedPayload || isTurnOpen ? (
+                <>
+                  {maskedPayload &&
+                    maskedPayload
+                      .split(/(\[NAME_REDACTED\]|\[PHONE_REDACTED\]|\[EMAIL_REDACTED\])/g)
+                      .map((part, idx) => {
+                        if (part === '[NAME_REDACTED]') {
+                          return (
+                            <span
+                              key={idx}
+                              className="bg-amber-950/80 text-amber-300 border border-amber-500/60 px-1 py-0.5 rounded font-bold mx-0.5"
+                            >
+                              [NAME_REDACTED]
+                            </span>
+                          );
+                        }
+                        if (part === '[PHONE_REDACTED]') {
+                          return (
+                            <span
+                              key={idx}
+                              className="bg-rose-950/80 text-rose-300 border border-rose-500/60 px-1 py-0.5 rounded font-bold mx-0.5"
+                            >
+                              [PHONE_REDACTED]
+                            </span>
+                          );
+                        }
+                        if (part === '[EMAIL_REDACTED]') {
+                          return (
+                            <span
+                              key={idx}
+                              className="bg-purple-950/80 text-purple-300 border border-purple-500/60 px-1 py-0.5 rounded font-bold mx-0.5"
+                            >
+                              [EMAIL_REDACTED]
+                            </span>
+                          );
+                        }
+                        return <span key={idx}>{part}</span>;
+                      })}
+                  {isTurnOpen && (
+                    <span className="text-slate-500 italic">
+                      {maskedPayload ? '\n…' : '…'}
+                    </span>
+                  )}
+                </>
               ) : (
                 <span className="text-slate-600 italic">Awaiting live call transcription...</span>
               )}
