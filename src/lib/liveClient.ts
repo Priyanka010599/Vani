@@ -76,7 +76,10 @@ export class GeminiLiveClient {
 
   // Latency & usage tracking
   private lastSpeechFrameTs: number | null = null;
+  private consecutiveSpeechFrames = 0;
+  private inCallerUtterance = false;
   private awaitingFirstAudioByte = false;
+  private modelHasStartedTurn = false;
   private inputSamplesSent = 0;
   private outputSamplesReceived = 0;
   private modelName = '';
@@ -132,7 +135,10 @@ export class GeminiLiveClient {
 
     this.setState(isReconnect ? 'reconnecting' : 'connecting');
     this.lastSpeechFrameTs = null;
+    this.consecutiveSpeechFrames = 0;
+    this.inCallerUtterance = false;
     this.awaitingFirstAudioByte = false;
+    this.modelHasStartedTurn = false;
 
     try {
       // 1. Mint single-use ephemeral token server-side
@@ -259,15 +265,28 @@ export class GeminiLiveClient {
       // Load bundled 16 kHz CC0 field noise WAV into the AudioWorklet for honest SNR mixing
       void this.loadFieldNoiseIntoWorklet(noiseSnr);
 
-      const SPEECH_RMS_THRESHOLD = 0.015;
+      const SPEECH_RMS_THRESHOLD = 0.025;
+      const MIN_SPEECH_FRAMES = 2; // 200 ms sustained speech prevents single-frame click/bleed resets
       this.workletNode.port.onmessage = (event: MessageEvent) => {
         if (!this.session || event.data?.type !== 'pcm') return;
         const pcmBuffer: ArrayBuffer = event.data.buffer;
         const rms: number = event.data.rms ?? 0;
 
-        if (rms >= SPEECH_RMS_THRESHOLD) {
-          this.lastSpeechFrameTs = performance.now();
-          this.awaitingFirstAudioByte = true;
+        // Only track caller speech end while the model is NOT actively speaking
+        if (!this.modelHasStartedTurn && this.state !== 'speaking') {
+          if (rms >= SPEECH_RMS_THRESHOLD) {
+            this.consecutiveSpeechFrames += 1;
+            if (this.consecutiveSpeechFrames >= MIN_SPEECH_FRAMES) {
+              this.inCallerUtterance = true;
+              this.lastSpeechFrameTs = performance.now();
+              this.awaitingFirstAudioByte = true;
+            }
+          } else {
+            this.consecutiveSpeechFrames = 0;
+            if (this.inCallerUtterance) {
+              this.inCallerUtterance = false;
+            }
+          }
         }
 
         const base64Pcm = arrayBufferToBase64(pcmBuffer);
@@ -323,6 +342,10 @@ export class GeminiLiveClient {
       const flushStart = performance.now();
       this.flushPlayback();
       const flushMs = Math.round(performance.now() - flushStart);
+      this.modelHasStartedTurn = false;
+      this.consecutiveSpeechFrames = 0;
+      this.lastSpeechFrameTs = performance.now();
+      this.awaitingFirstAudioByte = true;
       this.setState('interrupted');
       this.callbacks.onInterrupted?.(flushMs);
       this.postAudit(
@@ -357,10 +380,19 @@ export class GeminiLiveClient {
       for (const part of parts) {
         const inlineData = part.inlineData;
         if (inlineData?.data && inlineData.mimeType?.startsWith('audio/pcm')) {
-          if (this.awaitingFirstAudioByte && this.lastSpeechFrameTs !== null) {
-            const latencyMs = Math.max(0, Math.round(performance.now() - this.lastSpeechFrameTs));
-            this.awaitingFirstAudioByte = false;
-            this.callbacks.onLatencyMeasured?.(latencyMs);
+          if (!this.modelHasStartedTurn) {
+            this.modelHasStartedTurn = true;
+            if (this.awaitingFirstAudioByte && this.lastSpeechFrameTs !== null) {
+              const firstModelAudioByteTs = performance.now();
+              const latencyMs = Math.max(0, Math.round(firstModelAudioByteTs - this.lastSpeechFrameTs));
+              this.awaitingFirstAudioByte = false;
+              console.info('[Vani Latency]', {
+                lastSpeechFrameTs: Math.round(this.lastSpeechFrameTs),
+                firstModelAudioByteTs: Math.round(firstModelAudioByteTs),
+                latencyMs,
+              });
+              this.callbacks.onLatencyMeasured?.(latencyMs);
+            }
           }
           this.enqueuePcm24k(inlineData.data);
         }
@@ -368,6 +400,9 @@ export class GeminiLiveClient {
     }
 
     if (content.turnComplete) {
+      this.modelHasStartedTurn = false;
+      this.consecutiveSpeechFrames = 0;
+      this.inCallerUtterance = false;
       this.callbacks.onTurnComplete?.();
       if (this.activeSources.size === 0 && this.state === 'speaking') {
         this.setState('listening');
